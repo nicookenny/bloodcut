@@ -7,6 +7,6 @@ Workspace {
         "pkg/bc_app"
     ]
     grants: [
-        Grant { via: ["ui", "objc"], allow_ffi: true }
+        Grant { source: .Blood, via: ["ui", "objc"], allow_ffi: true }
     ]
 }
