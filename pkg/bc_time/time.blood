@@ -1,0 +1,273 @@
+/// Precision Flicks timebase (705,600,000 ticks/sec) for sample-accurate video and audio editing.
+///
+/// 705,600,000 divides evenly by every standard cinema, broadcast, and NTSC drop-frame rate
+/// (23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120, 240 fps) AND every standard audio sample
+/// rate (44.1, 48, 88.2, 96, 192 kHz) with zero floating-point drift.
+namespace bc_time
+
+pub const FLICKS_PER_SEC: i64 = 705_600_000
+pub const FLICKS_PER_MS: i64 = 705_600
+pub const FLICKS_PER_US: i64 = 705 // exact microsecond conversion uses mul/div with 1_000_000
+
+/// Exact rational frame rate with optional SMPTE drop-frame timecode flag.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct FrameRate {
+    pub num: u64 = 30u64
+    pub den: u64 = 1u64
+    pub drop_frame: bool = false
+}
+
+pub fn FrameRate.fps_23_976() -> FrameRate { FrameRate { num: 24000u64, den: 1001u64, drop_frame: false } }
+pub fn FrameRate.fps_24() -> FrameRate { FrameRate { num: 24u64, den: 1u64, drop_frame: false } }
+pub fn FrameRate.fps_25() -> FrameRate { FrameRate { num: 25u64, den: 1u64, drop_frame: false } }
+pub fn FrameRate.fps_29_97() -> FrameRate { FrameRate { num: 30000u64, den: 1001u64, drop_frame: true } }
+pub fn FrameRate.fps_29_97_ndf() -> FrameRate { FrameRate { num: 30000u64, den: 1001u64, drop_frame: false } }
+pub fn FrameRate.fps_30() -> FrameRate { FrameRate { num: 30u64, den: 1u64, drop_frame: false } }
+pub fn FrameRate.fps_50() -> FrameRate { FrameRate { num: 50u64, den: 1u64, drop_frame: false } }
+pub fn FrameRate.fps_59_94() -> FrameRate { FrameRate { num: 60000u64, den: 1001u64, drop_frame: true } }
+pub fn FrameRate.fps_60() -> FrameRate { FrameRate { num: 60u64, den: 1u64, drop_frame: false } }
+pub fn FrameRate.fps_120() -> FrameRate { FrameRate { num: 120u64, den: 1u64, drop_frame: false } }
+
+/// Exact flicks per frame for standard rates (and rounded integer flicks for arbitrary rationals).
+pub fn FrameRate.flicks_per_frame(fps: FrameRate) -> i64 {
+    if fps.num == 0u64 || fps.den == 0u64 { return 23_520_000 }
+    // FLICKS_PER_SEC * den / num; avoid i64 overflow by splitting gcd when den == 1001
+    if fps.den == 1001u64 && (FLICKS_PER_SEC.to_u64() % (fps.num / 1000u64) == 0u64) && (fps.num % 1000u64 == 0u64) {
+        let base = fps.num / 1000u64
+        let per_int = FLICKS_PER_SEC / base.to_i64()
+        return (per_int / 1000) * 1001
+    }
+    let f = (FLICKS_PER_SEC.to_f64() * fps.den.to_f64()) / fps.num.to_f64()
+    std.f64.round(f).to_i64()
+}
+
+pub fn FrameRate.to_f64(fps: FrameRate) -> f64 {
+    if fps.den == 0u64 { return 30.0 }
+    fps.num.to_f64() / fps.den.to_f64()
+}
+
+pub fn FrameRate.nominal_fps(fps: FrameRate) -> u64 {
+    if fps.den == 0u64 { return 30u64 }
+    let r = std.f64.round(fps.to_f64()).to_u64()
+    if r == 0u64 { 1u64 } else { r }
+}
+
+pub fn FrameRate.label(fps: FrameRate) -> str {
+    if fps.num == 24000u64 && fps.den == 1001u64 { return "23.976 fps" }
+    if fps.num == 30000u64 && fps.den == 1001u64 {
+        return if fps.drop_frame { "29.97 DF" } else { "29.97 NDF" }
+    }
+    if fps.num == 60000u64 && fps.den == 1001u64 {
+        return if fps.drop_frame { "59.94 DF" } else { "59.94 NDF" }
+    }
+    if fps.den == 1u64 { return "${fps.num} fps" }
+    "${fps.num}/${fps.den} fps"
+}
+
+/// Signed Flicks timestamp or duration.
+@derive(Copy, Eq, Ord, Hash, Show, std.Json)
+pub struct Time {
+    pub flicks: i64 = 0
+}
+
+pub fn Time.zero() -> Time { Time { flicks: 0 } }
+pub fn Time.from_flicks(f: i64) -> Time { Time { flicks: f } }
+
+pub fn Time.from_secs_f64(s: f64) -> Time {
+    if !std.f64.is_finite(s) { return Time.zero() }
+    Time { flicks: std.f64.round(s * FLICKS_PER_SEC.to_f64()).to_i64() }
+}
+
+pub fn Time.from_ms(ms: i64) -> Time {
+    Time { flicks: ms * FLICKS_PER_MS }
+}
+
+/// Exact conversion from CapCut microseconds (1_000_000 us/s) to Flicks.
+pub fn Time.from_us(us: i64) -> Time {
+    // 705_600_000 / 1_000_000 = 705.6 = 3528 / 5
+    let q = us / 5
+    let r = us % 5
+    Time { flicks: q * 3528 + (r * 3528) / 5 }
+}
+
+/// Conversion from nanoseconds (Blood std/timeline) to Flicks.
+pub fn Time.from_ns(ns: i64) -> Time {
+    let f = (ns.to_f64() * FLICKS_PER_SEC.to_f64()) / 1_000_000_000.0
+    Time { flicks: std.f64.round(f).to_i64() }
+}
+
+pub fn Time.from_frames(frames: i64, fps: FrameRate) -> Time {
+    Time { flicks: frames * fps.flicks_per_frame() }
+}
+
+pub fn Time.from_samples(samples: i64, sample_rate: u64) -> Time {
+    if sample_rate == 0u64 { return Time.zero() }
+    let sr = sample_rate.to_i64()
+    if FLICKS_PER_SEC % sr == 0 {
+        return Time { flicks: samples * (FLICKS_PER_SEC / sr) }
+    }
+    let f = (samples.to_f64() * FLICKS_PER_SEC.to_f64()) / sample_rate.to_f64()
+    Time { flicks: std.f64.round(f).to_i64() }
+}
+
+pub fn Time.to_secs_f64(t: Time) -> f64 {
+    t.flicks.to_f64() / FLICKS_PER_SEC.to_f64()
+}
+
+pub fn Time.to_ms(t: Time) -> i64 {
+    t.flicks / FLICKS_PER_MS
+}
+
+/// Exact conversion to CapCut microseconds.
+pub fn Time.to_us(t: Time) -> i64 {
+    let q = t.flicks / 3528
+    let r = t.flicks % 3528
+    q * 5 + (r * 5) / 3528
+}
+
+pub fn Time.to_ns(t: Time) -> i64 {
+    let f = (t.flicks.to_f64() * 1_000_000_000.0) / FLICKS_PER_SEC.to_f64()
+    std.f64.round(f).to_i64()
+}
+
+pub fn Time.to_frame(t: Time, fps: FrameRate) -> i64 {
+    let fpf = fps.flicks_per_frame()
+    if fpf <= 0 { return 0 }
+    if t.flicks >= 0 {
+        t.flicks / fpf
+    } else {
+        (t.flicks - fpf + 1) / fpf
+    }
+}
+
+pub fn Time.to_frame_nearest(t: Time, fps: FrameRate) -> i64 {
+    let fpf = fps.flicks_per_frame()
+    if fpf <= 0 { return 0 }
+    if t.flicks >= 0 {
+        (t.flicks + fpf / 2) / fpf
+    } else {
+        (t.flicks - fpf / 2) / fpf
+    }
+}
+
+pub fn Time.snap_to_frame(t: Time, fps: FrameRate) -> Time {
+    Time.from_frames(t.to_frame_nearest(fps), fps)
+}
+
+pub fn Time.to_sample(t: Time, sample_rate: u64) -> i64 {
+    if sample_rate == 0u64 { return 0 }
+    let sr = sample_rate.to_i64()
+    if FLICKS_PER_SEC % sr == 0 {
+        return t.flicks / (FLICKS_PER_SEC / sr)
+    }
+    std.f64.round((t.flicks.to_f64() * sample_rate.to_f64()) / FLICKS_PER_SEC.to_f64()).to_i64()
+}
+
+pub fn Time.add(a: Time, b: Time) -> Time { Time { flicks: a.flicks + b.flicks } }
+pub fn Time.sub(a: Time, b: Time) -> Time { Time { flicks: a.flicks - b.flicks } }
+pub fn Time.max(a: Time, b: Time) -> Time { if a.flicks >= b.flicks { a } else { b } }
+pub fn Time.min(a: Time, b: Time) -> Time { if a.flicks <= b.flicks { a } else { b } }
+pub fn Time.clamp(t: Time, lo: Time, hi: Time) -> Time { Time.min(Time.max(t, lo), hi) }
+pub fn Time.abs(t: Time) -> Time { Time { flicks: if t.flicks < 0 { -t.flicks } else { t.flicks } } }
+
+priv fn pad2(n: u64) -> str {
+    if n < 10u64 { "0$n" } else { "$n" }
+}
+
+/// Formats a timestamp as broadcast SMPTE timecode: `HH:MM:SS:FF` (non-drop) or `HH:MM:SS;FF` (drop-frame).
+pub fn format_smpte(t: Time, fps: FrameRate) -> str {
+    let neg = t.flicks < 0
+    let abs_t = t.abs()
+    let total_frames = abs_t.to_frame(fps)
+    let nom = fps.nominal_fps()
+    let frames = if total_frames < 0 { 0u64 } else { total_frames.to_u64() }
+
+    let display_frames = if fps.drop_frame && (nom == 30u64 || nom == 60u64) {
+        let drop: u64 = if nom == 60u64 { 4u64 } else { 2u64 }
+        let frames_per_10min = nom * 600u64 - drop * 9u64
+        let frames_per_min = nom * 60u64 - drop
+        let d = frames / frames_per_10min
+        let m = frames % frames_per_10min
+        let extra = if m < drop {
+            drop * 9u64 * d
+        } else {
+            drop * 9u64 * d + drop * ((m - drop) / frames_per_min)
+        }
+        frames + extra
+    } else {
+        frames
+    }
+
+    let ff = display_frames % nom
+    let total_secs = display_frames / nom
+    let ss = total_secs % 60u64
+    let total_mins = total_secs / 60u64
+    let mm = total_mins % 60u64
+    let hh = total_mins / 60u64
+    let sep = if fps.drop_frame && (nom == 30u64 || nom == 60u64) { ";" } else { ":" }
+    let prefix = if neg { "-" } else { "" }
+    "${prefix}${pad2(hh)}:${pad2(mm)}:${pad2(ss)}${sep}${pad2(ff)}"
+}
+
+/// Formats compact ruler timecode (`MM:SS` or `MM:SS:FF`).
+pub fn format_ruler_tc(t: Time, fps: FrameRate, show_frames: bool) -> str {
+    let abs_t = t.abs()
+    let nom = fps.nominal_fps()
+    let frames = abs_t.to_frame(fps).to_u64()
+    let ff = frames % nom
+    let total_secs = frames / nom
+    let ss = total_secs % 60u64
+    let mm = total_secs / 60u64
+    if show_frames {
+        "${pad2(mm)}:${pad2(ss)}:${pad2(ff)}"
+    } else {
+        "${pad2(mm)}:${pad2(ss)}"
+    }
+}
+
+/// Half-open timeline interval `[start, start + duration)`.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub struct TimeRange {
+    pub start: Time = Time { flicks: 0 }
+    pub duration: Time = Time { flicks: 0 }
+}
+
+pub fn TimeRange.new(start: Time, duration: Time) -> TimeRange {
+    let dur = if duration.flicks < 0 { Time.zero() } else { duration }
+    TimeRange { start, duration: dur }
+}
+
+pub fn TimeRange.from_bounds(start: Time, end: Time) -> TimeRange {
+    if end.flicks <= start.flicks {
+        TimeRange { start, duration: Time.zero() }
+    } else {
+        TimeRange { start, duration: Time { flicks: end.flicks - start.flicks } }
+    }
+}
+
+pub fn TimeRange.end(r: TimeRange) -> Time {
+    Time { flicks: r.start.flicks + r.duration.flicks }
+}
+
+pub fn TimeRange.is_empty(r: TimeRange) -> bool {
+    r.duration.flicks <= 0
+}
+
+pub fn TimeRange.contains(r: TimeRange, t: Time) -> bool {
+    t.flicks >= r.start.flicks && t.flicks < r.end().flicks
+}
+
+pub fn TimeRange.overlaps(a: TimeRange, b: TimeRange) -> bool {
+    if a.is_empty() || b.is_empty() { return false }
+    a.start.flicks < b.end().flicks && b.start.flicks < a.end().flicks
+}
+
+pub fn TimeRange.intersection(a: TimeRange, b: TimeRange) -> Option<TimeRange> {
+    let s = Time.max(a.start, b.start)
+    let e = Time.min(a.end(), b.end())
+    if e.flicks > s.flicks {
+        .Some(TimeRange.from_bounds(s, e))
+    } else {
+        .None
+    }
+}

@@ -1,0 +1,546 @@
+{
+  "color": {
+    "dark": {
+      "ground": {
+        "$type": "color",
+        "$value": "#0a0a0a",
+        "$description": "Fondo de la ventana, detrás de los paneles. Croma cero en oscuro, para que no ensucie la imagen."
+      },
+      "surface": {
+        "$type": "color",
+        "$value": "#18181a",
+        "$description": "Paneles: biblioteca, visor, inspector, línea de tiempo."
+      },
+      "raised": {
+        "$type": "color",
+        "$value": "#242427",
+        "$description": "Botón secundario, campo y estado hover sobre surface."
+      },
+      "well": {
+        "$type": "color",
+        "$value": "#35353a",
+        "$description": "Hover de lo que ya está en raised y riel de sliders. No distingue por sí solo un control: el pulgar va en ink."
+      },
+      "line": {
+        "$type": "color",
+        "$value": "#f3f1ec14",
+        "$description": "Guías del ecualizador y de las curvas. No separa paneles: eso lo hace el aire."
+      },
+      "ink": {
+        "$type": "color",
+        "$value": "#f3f1ec",
+        "$description": "Texto principal, íconos activos, pulgar de sliders y anillo de foco. Sobre ground, surface, raised, well, lane y clip."
+      },
+      "ink-2": {
+        "$type": "color",
+        "$value": "#f3f1ecbd",
+        "$description": "Etiquetas de controles y texto secundario. Sobre ground, surface, raised y lane."
+      },
+      "ink-3": {
+        "$type": "color",
+        "$value": "#f3f1ec8a",
+        "$description": "Pestañas en reposo, regla y tiempos. Sobre ground, surface, raised y lane. No usar en textos que haya que leer para decidir."
+      },
+      "crimson": {
+        "$type": "color",
+        "$value": "#e12631",
+        "$description": "Dónde estás y qué hacés ahora: selección, cursor de reproducción y la acción principal. En oscuro da 3,8:1 sobre surface, así que no se usa para texto."
+      },
+      "crimson-hover": {
+        "$type": "color",
+        "$value": "#cb1c29",
+        "$description": "Hover de la acción principal."
+      },
+      "on-crimson": {
+        "$type": "color",
+        "$value": "#ffffff",
+        "$description": "Texto e íconos sobre crimson y crimson-hover."
+      },
+      "lane": {
+        "$type": "color",
+        "$value": "#111112",
+        "$description": "Carril vacío de la línea de tiempo, fondo del ecualizador y de las curvas."
+      },
+      "clip": {
+        "$type": "color",
+        "$value": "#303036",
+        "$description": "Cuerpo de los clips de video y de subtítulos."
+      },
+      "track-title": {
+        "$type": "color",
+        "$value": "#4a3d22",
+        "$description": "Cuerpo de los clips de texto."
+      },
+      "track-title-ink": {
+        "$type": "color",
+        "$value": "#f2dfb4",
+        "$description": "Nombre y duración sobre track-title."
+      },
+      "track-audio": {
+        "$type": "color",
+        "$value": "#0f3d39",
+        "$description": "Cuerpo de los clips de audio."
+      },
+      "track-audio-ink": {
+        "$type": "color",
+        "$value": "#6fd9ca",
+        "$description": "Onda y nombre sobre track-audio. También el espectro del ecualizador sobre lane."
+      },
+      "sand": {
+        "$type": "color",
+        "$value": "#d1bc8c",
+        "$description": "Pulsos de la música y línea de piel del vectorscopio."
+      },
+      "signal": {
+        "$type": "color",
+        "$value": "#ff7a42",
+        "$description": "Algo necesita atención: clip sin conexión, blancos quemados, error de lectura. Siempre con palabras. Sobre surface y raised."
+      },
+      "node-on": {
+        "$type": "color",
+        "$value": "#5fd48f",
+        "$description": "Nodo de color con cambios. El nombre del nodo lo acompaña siempre."
+      },
+      "wheel-disc": {
+        "$type": "color",
+        "$value": "#1f1f22",
+        "$description": "Centro de las ruedas de color."
+      },
+      "scope-ground": {
+        "$type": "color",
+        "$value": "#0a0a0b",
+        "$description": "Fondo de los scopes. No cambia con el tema: la señal se lee sobre negro."
+      },
+      "scope-red": {
+        "$type": "color",
+        "$value": "#ff6b63",
+        "$description": "Canal rojo en curvas."
+      },
+      "scope-green": {
+        "$type": "color",
+        "$value": "#5fd47f",
+        "$description": "Canal verde en curvas."
+      },
+      "scope-blue": {
+        "$type": "color",
+        "$value": "#6aa0ff",
+        "$description": "Canal azul en curvas."
+      }
+    },
+    "light": {
+      "ground": {
+        "$type": "color",
+        "$value": "#dedbd3",
+        "$description": "Fondo de la ventana, detrás de los paneles. Croma cero en oscuro, para que no ensucie la imagen."
+      },
+      "surface": {
+        "$type": "color",
+        "$value": "#fbfaf7",
+        "$description": "Paneles: biblioteca, visor, inspector, línea de tiempo."
+      },
+      "raised": {
+        "$type": "color",
+        "$value": "#eeebe4",
+        "$description": "Botón secundario, campo y estado hover sobre surface."
+      },
+      "well": {
+        "$type": "color",
+        "$value": "#d3cfc4",
+        "$description": "Hover de lo que ya está en raised y riel de sliders. No distingue por sí solo un control: el pulgar va en ink."
+      },
+      "line": {
+        "$type": "color",
+        "$value": "#1414151a",
+        "$description": "Guías del ecualizador y de las curvas. No separa paneles: eso lo hace el aire."
+      },
+      "ink": {
+        "$type": "color",
+        "$value": "#141415",
+        "$description": "Texto principal, íconos activos, pulgar de sliders y anillo de foco. Sobre ground, surface, raised, well, lane y clip."
+      },
+      "ink-2": {
+        "$type": "color",
+        "$value": "#141415c2",
+        "$description": "Etiquetas de controles y texto secundario. Sobre ground, surface, raised y lane."
+      },
+      "ink-3": {
+        "$type": "color",
+        "$value": "#1414159e",
+        "$description": "Pestañas en reposo, regla y tiempos. Sobre ground, surface, raised y lane. No usar en textos que haya que leer para decidir."
+      },
+      "crimson": {
+        "$type": "color",
+        "$value": "#d31b29",
+        "$description": "Dónde estás y qué hacés ahora: selección, cursor de reproducción y la acción principal. En oscuro da 3,8:1 sobre surface, así que no se usa para texto."
+      },
+      "crimson-hover": {
+        "$type": "color",
+        "$value": "#b81623",
+        "$description": "Hover de la acción principal."
+      },
+      "on-crimson": {
+        "$type": "color",
+        "$value": "#ffffff",
+        "$description": "Texto e íconos sobre crimson y crimson-hover."
+      },
+      "lane": {
+        "$type": "color",
+        "$value": "#f1eee7",
+        "$description": "Carril vacío de la línea de tiempo, fondo del ecualizador y de las curvas."
+      },
+      "clip": {
+        "$type": "color",
+        "$value": "#d8d4ca",
+        "$description": "Cuerpo de los clips de video y de subtítulos."
+      },
+      "track-title": {
+        "$type": "color",
+        "$value": "#ecdcb2",
+        "$description": "Cuerpo de los clips de texto."
+      },
+      "track-title-ink": {
+        "$type": "color",
+        "$value": "#4d3b12",
+        "$description": "Nombre y duración sobre track-title."
+      },
+      "track-audio": {
+        "$type": "color",
+        "$value": "#c9e4df",
+        "$description": "Cuerpo de los clips de audio."
+      },
+      "track-audio-ink": {
+        "$type": "color",
+        "$value": "#0a5e56",
+        "$description": "Onda y nombre sobre track-audio. También el espectro del ecualizador sobre lane."
+      },
+      "sand": {
+        "$type": "color",
+        "$value": "#6d5626",
+        "$description": "Pulsos de la música y línea de piel del vectorscopio."
+      },
+      "signal": {
+        "$type": "color",
+        "$value": "#b03a00",
+        "$description": "Algo necesita atención: clip sin conexión, blancos quemados, error de lectura. Siempre con palabras. Sobre surface y raised."
+      },
+      "node-on": {
+        "$type": "color",
+        "$value": "#0e703d",
+        "$description": "Nodo de color con cambios. El nombre del nodo lo acompaña siempre."
+      },
+      "wheel-disc": {
+        "$type": "color",
+        "$value": "#f1eee7",
+        "$description": "Centro de las ruedas de color."
+      },
+      "scope-ground": {
+        "$type": "color",
+        "$value": "#0a0a0b",
+        "$description": "Fondo de los scopes. No cambia con el tema: la señal se lee sobre negro."
+      },
+      "scope-red": {
+        "$type": "color",
+        "$value": "#c9302a",
+        "$description": "Canal rojo en curvas."
+      },
+      "scope-green": {
+        "$type": "color",
+        "$value": "#0e703d",
+        "$description": "Canal verde en curvas."
+      },
+      "scope-blue": {
+        "$type": "color",
+        "$value": "#245bb5",
+        "$description": "Canal azul en curvas."
+      }
+    }
+  },
+  "fontFamily": {
+    "display": {
+      "$type": "fontFamily",
+      "$value": [
+        "Anton",
+        "Impact",
+        "sans-serif"
+      ]
+    },
+    "sans": {
+      "$type": "fontFamily",
+      "$value": [
+        "Inter",
+        "-apple-system",
+        "Helvetica Neue",
+        "sans-serif"
+      ]
+    },
+    "mono": {
+      "$type": "fontFamily",
+      "$value": [
+        "JetBrains Mono",
+        "ui-monospace",
+        "Menlo",
+        "monospace"
+      ]
+    }
+  },
+  "spacing": {
+    "2": {
+      "$type": "dimension",
+      "$value": "2px",
+      "$description": "Entre botones de una misma barra."
+    },
+    "4": {
+      "$type": "dimension",
+      "$value": "4px",
+      "$description": "Entre pistas y entre botón e ícono."
+    },
+    "6": {
+      "$type": "dimension",
+      "$value": "6px",
+      "$description": "Entre una miniatura y su nombre."
+    },
+    "8": {
+      "$type": "dimension",
+      "$value": "8px",
+      "$description": "Entre paneles, y margen de la ventana."
+    },
+    "10": {
+      "$type": "dimension",
+      "$value": "10px",
+      "$description": "Entre miniaturas de la biblioteca."
+    },
+    "12": {
+      "$type": "dimension",
+      "$value": "12px",
+      "$description": "Entre campos y margen de las barras."
+    },
+    "14": {
+      "$type": "dimension",
+      "$value": "14px",
+      "$description": "Entre filas de sliders."
+    },
+    "16": {
+      "$type": "dimension",
+      "$value": "16px",
+      "$description": "Margen interno del visor y los scopes."
+    },
+    "18": {
+      "$type": "dimension",
+      "$value": "18px",
+      "$description": "Margen interno del inspector y entre pestañas."
+    },
+    "24": {
+      "$type": "dimension",
+      "$value": "24px",
+      "$description": "Margen de pantallas de una sola tarea, como Exportar."
+    },
+    "40": {
+      "$type": "dimension",
+      "$value": "40px",
+      "$description": "Entre grupos distintos, como ruedas y sliders."
+    }
+  },
+  "radius": {
+    "hair": {
+      "$type": "dimension",
+      "$value": "2px",
+      "$description": "Manijas de recorte y barras de progreso."
+    },
+    "media": {
+      "$type": "dimension",
+      "$value": "4px",
+      "$description": "Imagen en el visor. La imagen casi no se redondea."
+    },
+    "thumb": {
+      "$type": "dimension",
+      "$value": "5px",
+      "$description": "Miniaturas en fila y portadas."
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": "6px",
+      "$description": "Botones, campos, clips y miniaturas de la biblioteca."
+    },
+    "lane": {
+      "$type": "dimension",
+      "$value": "8px",
+      "$description": "Pistas de audio y tarjetas de opción."
+    },
+    "panel": {
+      "$type": "dimension",
+      "$value": "10px",
+      "$description": "Paneles."
+    },
+    "round": {
+      "$type": "dimension",
+      "$value": "999px",
+      "$description": "Botón de reproducir, ruedas y puntos."
+    }
+  },
+  "size": {
+    "control-small": {
+      "$type": "dimension",
+      "$value": "26px",
+      "$description": "Silenciar y Solo en las pistas."
+    },
+    "control": {
+      "$type": "dimension",
+      "$value": "32px",
+      "$description": "Botones, campos y herramientas."
+    },
+    "play": {
+      "$type": "dimension",
+      "$value": "40px",
+      "$description": "Botón de reproducir."
+    },
+    "cta": {
+      "$type": "dimension",
+      "$value": "44px",
+      "$description": "Acción principal de una pantalla de una sola tarea."
+    },
+    "bar": {
+      "$type": "dimension",
+      "$value": "48px",
+      "$description": "Barra superior."
+    },
+    "transport": {
+      "$type": "dimension",
+      "$value": "56px",
+      "$description": "Barra de transporte."
+    }
+  },
+  "typography": {
+    "display": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.display}",
+        "fontSize": "120px",
+        "fontWeight": 400,
+        "lineHeight": 0.95,
+        "letterSpacing": "0.01em"
+      },
+      "$description": "Portadas, afiches y títulos dentro del video. Siempre en mayúsculas y en una o dos líneas."
+    },
+    "display-small": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.display}",
+        "fontSize": "34px",
+        "fontWeight": 400,
+        "lineHeight": 1.0,
+        "letterSpacing": "0.01em"
+      },
+      "$description": "Muestra del estilo dentro de la biblioteca."
+    },
+    "figure": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.sans}",
+        "fontSize": "30px",
+        "fontWeight": 600,
+        "lineHeight": 1.1,
+        "letterSpacing": "-0.03em"
+      },
+      "$description": "Un solo número que resume la pantalla, como el volumen final."
+    },
+    "heading": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.sans}",
+        "fontSize": "15px",
+        "fontWeight": 600,
+        "lineHeight": 1.4,
+        "letterSpacing": "-0.01em"
+      },
+      "$description": "Nombre de lo que está seleccionado."
+    },
+    "workspace": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.sans}",
+        "fontSize": "14px",
+        "fontWeight": 600,
+        "lineHeight": 1.4,
+        "letterSpacing": "0px"
+      },
+      "$description": "Espacios de trabajo."
+    },
+    "body": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.sans}",
+        "fontSize": "13px",
+        "fontWeight": 400,
+        "lineHeight": 1.4,
+        "letterSpacing": "0px"
+      },
+      "$description": "Etiquetas de controles y texto corrido."
+    },
+    "body-strong": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.sans}",
+        "fontSize": "13px",
+        "fontWeight": 500,
+        "lineHeight": 1.4,
+        "letterSpacing": "0px"
+      },
+      "$description": "Botones y pestañas."
+    },
+    "label": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.sans}",
+        "fontSize": "12px",
+        "fontWeight": 500,
+        "lineHeight": 1.4,
+        "letterSpacing": "0px"
+      },
+      "$description": "Nombres de miniaturas y pistas."
+    },
+    "clip-name": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.sans}",
+        "fontSize": "11px",
+        "fontWeight": 500,
+        "lineHeight": 1.4,
+        "letterSpacing": "0px"
+      },
+      "$description": "Nombre dentro de un clip. Es el tamaño mínimo."
+    },
+    "timecode": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.mono}",
+        "fontSize": "13px",
+        "fontWeight": 400,
+        "lineHeight": 1.4,
+        "letterSpacing": "0px"
+      },
+      "$description": "Tiempo actual y duración."
+    },
+    "data": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.mono}",
+        "fontSize": "12px",
+        "fontWeight": 400,
+        "lineHeight": 1.4,
+        "letterSpacing": "0px"
+      },
+      "$description": "Valor de un control, alineado a la derecha."
+    },
+    "ruler": {
+      "$type": "typography",
+      "$value": {
+        "fontFamily": "{fontFamily.mono}",
+        "fontSize": "11px",
+        "fontWeight": 400,
+        "lineHeight": 1.4,
+        "letterSpacing": "0px"
+      },
+      "$description": "Regla de la línea de tiempo."
+    }
+  }
+}

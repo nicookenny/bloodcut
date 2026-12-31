@@ -1,0 +1,660 @@
+/// Cinema Color Space Transform (CST), Gamuts, Camera Log Curves, Chromatic Adaptation,
+/// Tone Mapping, and Gamut Mapping in 32-bit float precision.
+///
+/// Exact verified constants for DaVinci Wide Gamut (DWG), DaVinci Intermediate (DI),
+/// Apple Log, ARRI LogC3/LogC4, Sony S-Log3, RED Log3G10, ACEScct, PQ ST.2084, and HLG.
+namespace bc_color
+
+/// 3-channel linear or encoded floating-point color vector (scene-referred, unclamped).
+@derive(Copy, Eq, Show, std.Json)
+pub struct Vec3 {
+    pub r: f32 = 0.0
+    pub g: f32 = 0.0
+    pub b: f32 = 0.0
+}
+
+@inline(always)
+pub fn Vec3.new(r: f32, g: f32, b: f32) -> Vec3 { Vec3 { r, g, b } }
+
+@inline(always)
+pub fn Vec3.splat(v: f32) -> Vec3 { Vec3 { r: v, g: v, b: v } }
+
+@inline(always)
+pub fn Vec3.clean(c: Vec3) -> Vec3 {
+    Vec3 {
+        r: if std.f32.is_finite(c.r) { c.r } else { 0.0 }
+        g: if std.f32.is_finite(c.g) { c.g } else { 0.0 }
+        b: if std.f32.is_finite(c.b) { c.b } else { 0.0 }
+    }
+}
+
+@inline(always)
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { Vec3 { r: a.r + b.r, g: a.g + b.g, b: a.b + b.b } }
+
+@inline(always)
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { r: a.r - b.r, g: a.g - b.g, b: a.b - b.b } }
+
+@inline(always)
+pub fn Vec3.mul(a: Vec3, b: Vec3) -> Vec3 { Vec3 { r: a.r * b.r, g: a.g * b.g, b: a.b * b.b } }
+
+@inline(always)
+pub fn Vec3.scale(a: Vec3, k: f32) -> Vec3 { Vec3 { r: a.r * k, g: a.g * k, b: a.b * k } }
+
+@inline(always)
+pub fn Vec3.lerp(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    let u = 1.0 - t
+    Vec3 { r: a.r * u + b.r * t, g: a.g * u + b.g * t, b: a.b * u + b.b * t }
+}
+
+@inline(always)
+pub fn Vec3.clamp01(c: Vec3) -> Vec3 {
+    Vec3 {
+        r: std.f32.clamp(c.r, 0.0, 1.0)
+        g: std.f32.clamp(c.g, 0.0, 1.0)
+        b: std.f32.clamp(c.b, 0.0, 1.0)
+    }
+}
+
+/// Rec.709 / sRGB luminance.
+@inline(always)
+pub fn luma_709(c: Vec3) -> f32 {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+}
+
+/// DaVinci Wide Gamut linear luminance (Row 2 of M_DWG_TO_XYZ).
+@inline(always)
+pub fn luma_dwg(c: Vec3) -> f32 {
+    0.27411851 * c.r + 0.87363190 * c.g - 0.14775041 * c.b
+}
+
+/// Row-major 3x3 float64 matrix for exact primaries and chromatic adaptation transforms.
+@derive(Copy)
+pub struct Mat3 {
+    pub m00: f64, pub m01: f64, pub m02: f64
+    pub m10: f64, pub m11: f64, pub m12: f64
+    pub m20: f64, pub m21: f64, pub m22: f64
+}
+
+pub fn Mat3.identity() -> Mat3 {
+    Mat3 {
+        m00: 1.0, m01: 0.0, m02: 0.0
+        m10: 0.0, m11: 1.0, m12: 0.0
+        m20: 0.0, m21: 0.0, m22: 1.0
+    }
+}
+
+@inline(always)
+pub fn Mat3.mul_vec3(m: Mat3, v: Vec3) -> Vec3 {
+    let r = v.r.to_f64()
+    let g = v.g.to_f64()
+    let b = v.b.to_f64()
+    Vec3 {
+        r: (m.m00 * r + m.m01 * g + m.m02 * b).to_f32()
+        g: (m.m10 * r + m.m11 * g + m.m12 * b).to_f32()
+        b: (m.m20 * r + m.m21 * g + m.m22 * b).to_f32()
+    }
+}
+
+pub fn Mat3.mul_mat(a: Mat3, b: Mat3) -> Mat3 {
+    Mat3 {
+        m00: a.m00 * b.m00 + a.m01 * b.m10 + a.m02 * b.m20
+        m01: a.m00 * b.m01 + a.m01 * b.m11 + a.m02 * b.m21
+        m02: a.m00 * b.m02 + a.m01 * b.m12 + a.m02 * b.m22
+        m10: a.m10 * b.m00 + a.m11 * b.m10 + a.m12 * b.m20
+        m11: a.m10 * b.m01 + a.m11 * b.m11 + a.m12 * b.m21
+        m12: a.m10 * b.m02 + a.m11 * b.m12 + a.m12 * b.m22
+        m20: a.m20 * b.m00 + a.m21 * b.m10 + a.m22 * b.m20
+        m21: a.m20 * b.m01 + a.m21 * b.m11 + a.m22 * b.m21
+        m22: a.m20 * b.m02 + a.m21 * b.m12 + a.m22 * b.m22
+    }
+}
+
+pub fn Mat3.invert(m: Mat3) -> Mat3 {
+    let c00 = m.m11 * m.m22 - m.m12 * m.m21
+    let c01 = -(m.m10 * m.m22 - m.m12 * m.m20)
+    let c02 = m.m10 * m.m21 - m.m11 * m.m20
+    let det = m.m00 * c00 + m.m01 * c01 + m.m02 * c02
+    if det.abs() < 1e-18 { return Mat3.identity() }
+    let inv = 1.0 / det
+    let c10 = -(m.m01 * m.m22 - m.m02 * m.m21)
+    let c11 = m.m00 * m.m22 - m.m02 * m.m20
+    let c12 = -(m.m00 * m.m21 - m.m01 * m.m20)
+    let c20 = m.m01 * m.m12 - m.m02 * m.m11
+    let c21 = -(m.m00 * m.m12 - m.m02 * m.m10)
+    let c22 = m.m00 * m.m11 - m.m01 * m.m10
+    Mat3 {
+        m00: c00 * inv, m01: c10 * inv, m02: c20 * inv
+        m10: c01 * inv, m11: c11 * inv, m12: c21 * inv
+        m20: c02 * inv, m21: c12 * inv, m22: c22 * inv
+    }
+}
+
+/// Builds an exact RGB -> CIE XYZ matrix from CIE 1931 xy primaries and whitepoint.
+pub fn primaries_to_xyz(rx: f64, ry: f64, gx: f64, gy: f64, bx: f64, by: f64, wx: f64, wy: f64) -> Mat3 {
+    let rz = 1.0 - rx - ry
+    let gz = 1.0 - gx - gy
+    let bz = 1.0 - bx - by
+    let p = Mat3 {
+        m00: rx, m01: gx, m02: bx
+        m10: ry, m11: gy, m12: by
+        m20: rz, m21: gz, m22: bz
+    }
+    let pinv = p.invert()
+    let wx_big = wx / wy
+    let wy_big = 1.0
+    let wz_big = (1.0 - wx - wy) / wy
+    let sr = pinv.m00 * wx_big + pinv.m01 * wy_big + pinv.m02 * wz_big
+    let sg = pinv.m10 * wx_big + pinv.m11 * wy_big + pinv.m12 * wz_big
+    let sb = pinv.m20 * wx_big + pinv.m21 * wy_big + pinv.m22 * wz_big
+    Mat3 {
+        m00: rx * sr, m01: gx * sg, m02: bx * sb
+        m10: ry * sr, m11: gy * sg, m12: by * sb
+        m20: rz * sr, m21: gz * sg, m22: bz * sb
+    }
+}
+
+/// Supported cinema & broadcast color gamuts.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum Gamut {
+    Rec709
+    DisplayP3
+    Rec2020
+    DaVinciWideGamut
+    AcesCg
+    AcesAP0
+    ArriWideGamut3
+    SonySGamut3Cine
+    RedWideGamutRgb
+}
+
+pub fn Gamut.label(g: Gamut) -> str {
+    match g {
+        .Rec709 => "Rec.709 / sRGB"
+        .DisplayP3 => "Display P3"
+        .Rec2020 => "Rec.2020"
+        .DaVinciWideGamut => "DaVinci Wide Gamut"
+        .AcesCg => "ACEScg (AP1)"
+        .AcesAP0 => "ACES 2065-1 (AP0)"
+        .ArriWideGamut3 => "ARRI Wide Gamut 3"
+        .SonySGamut3Cine => "Sony S-Gamut3.Cine"
+        .RedWideGamutRgb => "REDWideGamutRGB"
+    }
+}
+
+/// Returns (rx, ry, gx, gy, bx, by, wx, wy) CIE 1931 chromaticities for `g`.
+pub fn gamut_primaries(g: Gamut) -> [f64; 8] {
+    match g {
+        .Rec709 => [0.6400, 0.3300, 0.3000, 0.6000, 0.1500, 0.0600, 0.3127, 0.3290]
+        .DisplayP3 => [0.6800, 0.3200, 0.2650, 0.6900, 0.1500, 0.0600, 0.3127, 0.3290]
+        .Rec2020 => [0.7080, 0.2920, 0.1700, 0.7970, 0.1310, 0.0460, 0.3127, 0.3290]
+        // Exact DaVinci Wide Gamut primaries verified from Resolve 21.1.1 binary
+        .DaVinciWideGamut => [0.8000, 0.3130, 0.1682, 0.9877, 0.0790, -0.1155, 0.3127, 0.3290]
+        // ACES AP1 (D60)
+        .AcesCg => [0.7130, 0.2930, 0.1650, 0.8300, 0.1280, 0.0440, 0.32168, 0.33767]
+        // ACES AP0 (D60)
+        .AcesAP0 => [0.7347, 0.2653, 0.0000, 1.0000, 0.0001, -0.0770, 0.32168, 0.33767]
+        .ArriWideGamut3 => [0.6840, 0.3130, 0.2210, 0.8480, 0.0861, -0.1020, 0.3127, 0.3290]
+        .SonySGamut3Cine => [0.7660, 0.2750, 0.2250, 0.8000, 0.0890, -0.0870, 0.3127, 0.3290]
+        .RedWideGamutRgb => [0.780308, 0.304253, 0.121595, 1.493994, 0.095612, -0.084589, 0.3127, 0.3290]
+    }
+}
+
+pub fn gamut_to_xyz(g: Gamut) -> Mat3 {
+    let p = gamut_primaries(g)
+    primaries_to_xyz(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7])
+}
+
+/// Bradford Chromatic Adaptation Matrix from source white (sx, sy) to dest white (dx, dy).
+pub fn bradford_cat(sx: f64, sy: f64, dx: f64, dy: f64) -> Mat3 {
+    if (sx - dx).abs() < 1e-6 && (sy - dy).abs() < 1e-6 {
+        return Mat3.identity()
+    }
+    let m_brad = Mat3 {
+        m00: 0.8951000, m01: 0.2664000, m02: -0.1614000
+        m10: -0.7502000, m11: 1.7135000, m12: 0.0367000
+        m20: 0.0389000, m21: -0.0685000, m22: 1.0296000
+    }
+    let m_brad_inv = m_brad.invert()
+    let sw = Vec3.new((sx / sy).to_f32(), 1.0, ((1.0 - sx - sy) / sy).to_f32())
+    let dw = Vec3.new((dx / dy).to_f32(), 1.0, ((1.0 - dx - dy) / dy).to_f32())
+    let s_lms = m_brad.mul_vec3(sw)
+    let d_lms = m_brad.mul_vec3(dw)
+    let scale = Mat3 {
+        m00: d_lms.r.to_f64() / std.f64.max(s_lms.r.to_f64(), 1e-12), m01: 0.0, m02: 0.0
+        m10: 0.0, m11: d_lms.g.to_f64() / std.f64.max(s_lms.g.to_f64(), 1e-12), m12: 0.0
+        m20: 0.0, m21: 0.0, m22: d_lms.b.to_f64() / std.f64.max(s_lms.b.to_f64(), 1e-12)
+    }
+    m_brad_inv.mul_mat(scale).mul_mat(m_brad)
+}
+
+/// Computes exact linear 3x3 conversion matrix from `src` gamut to `dst` gamut with Bradford CAT.
+pub fn gamut_matrix(src: Gamut, dst: Gamut) -> Mat3 {
+    if src == dst { return Mat3.identity() }
+    let sp = gamut_primaries(src)
+    let dp = gamut_primaries(dst)
+    let to_xyz = gamut_to_xyz(src)
+    let cat = bradford_cat(sp[6], sp[7], dp[6], dp[7])
+    let from_xyz = gamut_to_xyz(dst).invert()
+    from_xyz.mul_mat(cat).mul_mat(to_xyz)
+}
+
+/// Cinema, display, and HDR Opto-Electronic Transfer Functions (OETF / EOTF).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum TransferFn {
+    Linear
+    Srgb
+    Rec709
+    Gamma22
+    Gamma24
+    DaVinciIntermediate
+    AppleLog
+    ArriLogC3
+    SonySLog3
+    RedLog3G10
+    AcesCct
+    PqSt2084
+    Hlg
+}
+
+pub fn TransferFn.label(tf: TransferFn) -> str {
+    match tf {
+        .Linear => "Linear"
+        .Srgb => "sRGB"
+        .Rec709 => "Rec.709 (BT.1886)"
+        .Gamma22 => "Gamma 2.2"
+        .Gamma24 => "Gamma 2.4"
+        .DaVinciIntermediate => "DaVinci Intermediate"
+        .AppleLog => "Apple Log"
+        .ArriLogC3 => "ARRI LogC3 (EI800)"
+        .SonySLog3 => "Sony S-Log3"
+        .RedLog3G10 => "RED Log3G10"
+        .AcesCct => "ACEScct"
+        .PqSt2084 => "ST.2084 PQ (HDR)"
+        .Hlg => "Rec.2100 HLG"
+    }
+}
+
+// --- Exact DaVinci Intermediate constants (verified from Resolve 21.1.1 binary) ---
+pub const DI_A: f64 = 0.0075
+pub const DI_B: f64 = 7.0
+pub const DI_C: f64 = 0.07329248
+pub const DI_M: f64 = 10.44426855
+pub const DI_LIN_CUT: f64 = 0.00262409
+pub const DI_LOG_CUT: f64 = 0.02740668
+
+// --- Exact Apple Log constants (Apple Log Profile White Paper) ---
+pub const ALOG_R0: f64 = -0.05641088
+pub const ALOG_RT: f64 = 0.01
+pub const ALOG_C: f64 = 47.28711236
+pub const ALOG_BETA: f64 = 0.00964052
+pub const ALOG_GAMMA: f64 = 0.08550479
+pub const ALOG_DELTA: f64 = 0.69336945
+pub const ALOG_PT: f64 = 0.20876398 // ALOG_C * (ALOG_RT - ALOG_R0)^2
+
+// --- Exact PQ ST.2084 constants (10,000 nits peak, 100 nits = 1.0 linear ref) ---
+priv const PQ_M1: f64 = 0.1593017578125      // 2610 / 16384
+priv const PQ_M2: f64 = 78.84375             // 2523 / 32
+priv const PQ_C1: f64 = 0.8359375            // 3424 / 4096
+priv const PQ_C2: f64 = 18.8515625           // 2413 / 128
+priv const PQ_C3: f64 = 18.6875              // 2392 / 128
+
+@inline
+priv fn signed_pow(x: f64, p: f64) -> f64 {
+    if x == 0.0 { return 0.0 }
+    std.f64.copysign(std.f64.pow(x.abs(), p), x)
+}
+
+/// Forward OETF: Scene-linear `l` -> Encoded `v`.
+pub fn encode_transfer_scalar(l: f64, tf: TransferFn) -> f64 {
+    match tf {
+        .Linear => l
+        .Srgb => {
+            let a = l.abs()
+            let v = if a <= 0.0031308 { 12.92 * a } else { 1.055 * std.f64.pow(a, 1.0 / 2.4) - 0.055 }
+            std.f64.copysign(v, l)
+        }
+        .Rec709 => {
+            let a = l.abs()
+            let v = if a < 0.018053968510807 { 4.5 * a } else { 1.09929682680944 * std.f64.pow(a, 0.45) - 0.09929682680944 }
+            std.f64.copysign(v, l)
+        }
+        .Gamma22 => signed_pow(l, 1.0 / 2.2)
+        .Gamma24 => signed_pow(l, 1.0 / 2.4)
+        .DaVinciIntermediate => {
+            if l <= DI_LIN_CUT { l * DI_M } else { (std.f64.log2(l + DI_A) + DI_B) * DI_C }
+        }
+        .AppleLog => {
+            if l < ALOG_R0 { 0.0 }
+            else if l < ALOG_RT { ALOG_C * (l - ALOG_R0) * (l - ALOG_R0) }
+            else { ALOG_GAMMA * std.f64.log2(l + ALOG_BETA) + ALOG_DELTA }
+        }
+        .ArriLogC3 => {
+            // ARRI LogC3 EI 800
+            let cut = 0.010591
+            let a = 5.555556
+            let b = 0.052272
+            let c = 0.247190
+            let d = 0.385537
+            let e = 5.367655
+            let f = 0.092809
+            if l > cut { c * std.f64.log10(a * l + b) + d } else { e * l + f }
+        }
+        .SonySLog3 => {
+            if l >= 0.01125000 {
+                (420.0 + std.f64.log10((l + 0.01) / (0.18 + 0.01)) * 261.5) / 1023.0
+            } else {
+                (l * (171.2102946929 - 95.0) / 0.01125000 + 95.0) / 1023.0
+            }
+        }
+        .RedLog3G10 => {
+            let a = 0.224282
+            let b = 155.975327
+            let c = 0.01
+            let g = 15.1927
+            let x = l + c
+            if x < 0.0 { x * g } else { a * std.f64.log10(x * b + 1.0) }
+        }
+        .AcesCct => {
+            if l <= 0.0078125 {
+                10.5402377416545 * l + 0.0729055341958355
+            } else {
+                (std.f64.log2(l) + 9.72) / 17.52
+            }
+        }
+        .PqSt2084 => {
+            // 1.0 linear = 100 nits -> normalized to 10,000 nits = l / 100.0
+            let y = std.f64.max(l / 100.0, 0.0)
+            let ym = std.f64.pow(y, PQ_M1)
+            std.f64.pow((PQ_C1 + PQ_C2 * ym) / (1.0 + PQ_C3 * ym), PQ_M2)
+        }
+        .Hlg => {
+            let e = std.f64.max(l, 0.0)
+            let a = 0.17883277
+            let b = 0.28466892
+            let c = 0.55991073
+            if e <= 1.0 / 12.0 { std.f64.sqrt(3.0 * e) } else { a * std.f64.ln(12.0 * e - b) + c }
+        }
+    }
+}
+
+/// Inverse OETF (EOTF): Encoded `v` -> Scene-linear `l`.
+pub fn decode_transfer_scalar(v: f64, tf: TransferFn) -> f64 {
+    match tf {
+        .Linear => v
+        .Srgb => {
+            let a = v.abs()
+            let l = if a <= 0.04045 { a / 12.92 } else { std.f64.pow((a + 0.055) / 1.055, 2.4) }
+            std.f64.copysign(l, v)
+        }
+        .Rec709 => {
+            let a = v.abs()
+            let l = if a < 0.0812428582986315 { a / 4.5 } else { std.f64.pow((a + 0.09929682680944) / 1.09929682680944, 1.0 / 0.45) }
+            std.f64.copysign(l, v)
+        }
+        .Gamma22 => signed_pow(v, 2.2)
+        .Gamma24 => signed_pow(v, 2.4)
+        .DaVinciIntermediate => {
+            if v <= DI_LOG_CUT { v / DI_M } else { std.f64.exp2((v / DI_C) - DI_B) - DI_A }
+        }
+        .AppleLog => {
+            if v <= 0.0 { ALOG_R0 }
+            else if v < ALOG_PT { std.f64.sqrt(v / ALOG_C) + ALOG_R0 }
+            else { std.f64.exp2((v - ALOG_DELTA) / ALOG_GAMMA) - ALOG_BETA }
+        }
+        .ArriLogC3 => {
+            let cut = 0.1496582
+            let a = 5.555556
+            let b = 0.052272
+            let c = 0.247190
+            let d = 0.385537
+            let e = 5.367655
+            let f = 0.092809
+            if v > cut { (std.f64.pow(10.0, (v - d) / c) - b) / a } else { (v - f) / e }
+        }
+        .SonySLog3 => {
+            if v >= 171.2102946929 / 1023.0 {
+                std.f64.pow(10.0, (v * 1023.0 - 420.0) / 261.5) * (0.18 + 0.01) - 0.01
+            } else {
+                (v * 1023.0 - 95.0) * 0.01125000 / (171.2102946929 - 95.0)
+            }
+        }
+        .RedLog3G10 => {
+            let a = 0.224282
+            let b = 155.975327
+            let c = 0.01
+            let g = 15.1927
+            if v < 0.0 { v / g - c } else { (std.f64.pow(10.0, v / a) - 1.0) / b - c }
+        }
+        .AcesCct => {
+            if v <= 0.155251141552511 {
+                (v - 0.0729055341958355) / 10.5402377416545
+            } else {
+                std.f64.exp2(v * 17.52 - 9.72)
+            }
+        }
+        .PqSt2084 => {
+            let vc = std.f64.clamp(v, 0.0, 1.0)
+            let vp = std.f64.pow(vc, 1.0 / PQ_M2)
+            let num = std.f64.max(vp - PQ_C1, 0.0)
+            let den = std.f64.max(PQ_C2 - PQ_C3 * vp, 1e-12)
+            100.0 * std.f64.pow(num / den, 1.0 / PQ_M1)
+        }
+        .Hlg => {
+            let vc = std.f64.max(v, 0.0)
+            let a = 0.17883277
+            let b = 0.28466892
+            let c = 0.55991073
+            if vc <= 0.5 { (vc * vc) / 3.0 } else { (std.f64.exp((vc - c) / a) + b) / 12.0 }
+        }
+    }
+}
+
+@inline
+pub fn encode_transfer(c: Vec3, tf: TransferFn) -> Vec3 {
+    Vec3 {
+        r: encode_transfer_scalar(c.r.to_f64(), tf).to_f32()
+        g: encode_transfer_scalar(c.g.to_f64(), tf).to_f32()
+        b: encode_transfer_scalar(c.b.to_f64(), tf).to_f32()
+    }
+}
+
+@inline
+pub fn decode_transfer(c: Vec3, tf: TransferFn) -> Vec3 {
+    Vec3 {
+        r: decode_transfer_scalar(c.r.to_f64(), tf).to_f32()
+        g: decode_transfer_scalar(c.g.to_f64(), tf).to_f32()
+        b: decode_transfer_scalar(c.b.to_f64(), tf).to_f32()
+    }
+}
+
+/// Tone mapping method inside Color Space Transform (DaVinci Resolve CST).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ToneMapMode {
+    None
+    Clip
+    Simple
+    LuminanceMapping
+    DaVinciDrt
+}
+
+/// Gamut mapping method inside Color Space Transform.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum GamutMapMode {
+    None
+    Clip
+    SaturationCompression
+}
+
+/// Full DaVinci-style Color Space Transform (CST) configuration.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ColorSpaceTransform {
+    pub enabled: bool = false
+    pub src_gamut: Gamut = .Rec709
+    pub src_transfer: TransferFn = .Srgb
+    pub dst_gamut: Gamut = .DaVinciWideGamut
+    pub dst_transfer: TransferFn = .DaVinciIntermediate
+    pub tone_map: ToneMapMode = .DaVinciDrt
+    pub gamut_map: GamutMapMode = .SaturationCompression
+    pub max_in_nits: f32 = 1000.0
+    pub max_out_nits: f32 = 100.0
+    pub sat_knee: f32 = 0.80
+}
+
+pub fn ColorSpaceTransform.disabled() -> ColorSpaceTransform {
+    ColorSpaceTransform { enabled: false }
+}
+
+/// Smooth DaVinci DRT-style highlight rolloff + optional highlight desaturation.
+priv fn apply_tone_map(lin: Vec3, mode: ToneMapMode, max_in: f32, max_out: f32) -> Vec3 {
+    match mode {
+        .None => lin
+        .Clip => lin.clamp01()
+        .Simple => {
+            // Rational filmic rolloff preserving 18% grey
+            let y = std.f32.max(luma_709(lin), 0.0)
+            if y <= 1e-6 { return lin }
+            let scale = (1.0 / (1.0 + y / std.f32.max(max_out / 100.0, 0.25)))
+            let y_out = y * scale * (1.0 + 0.18 / std.f32.max(max_out / 100.0, 0.25))
+            lin.scale(y_out / y)
+        }
+        .LuminanceMapping => {
+            let peak_out = std.f32.max(max_out / 100.0, 0.25)
+            let peak_in = std.f32.max(max_in / 100.0, peak_out)
+            let y = luma_709(lin)
+            if y <= 0.18 || peak_in <= peak_out { return lin }
+            // Smooth Michaelis-Menten highlight rolloff above 18% grey
+            let knee = 0.5 * peak_out
+            if y <= knee { return lin }
+            let excess = y - knee
+            let head = peak_out - knee
+            let mapped = knee + head * (excess / (excess + head))
+            lin.scale(mapped / y)
+        }
+        .DaVinciDrt => {
+            let peak_out = std.f32.max(max_out / 100.0, 0.25)
+            let y = luma_709(lin)
+            if y <= 0.5 * peak_out { return lin }
+            let knee = 0.5 * peak_out
+            let excess = y - knee
+            let head = peak_out - knee
+            let mapped = knee + head * (excess / (excess + head * 1.15))
+            let scaled = lin.scale(mapped / std.f32.max(y, 1e-6))
+            // Gentle highlight desaturation toward achromatic white (DaVinci DRT v2 behavior)
+            let desat = std.f32.clamp((y - knee) / (peak_out * 4.0), 0.0, 0.65)
+            Vec3.lerp(scaled, Vec3.splat(mapped), desat)
+        }
+    }
+}
+
+@inline
+priv fn gamut_comp_ch(d: f32, k: f32) -> f32 {
+    if d <= k { d }
+    else {
+        let e = d - k
+        k + (1.0 - k) * (e / (e + (1.0 - k)))
+    }
+}
+
+/// Smooth saturation compression gamut mapper (leaves values below `knee` untouched).
+priv fn apply_gamut_map(lin: Vec3, mode: GamutMapMode, knee: f32) -> Vec3 {
+    match mode {
+        .None => lin
+        .Clip => Vec3 {
+            r: std.f32.max(lin.r, 0.0)
+            g: std.f32.max(lin.g, 0.0)
+            b: std.f32.max(lin.b, 0.0)
+        }
+        .SaturationCompression => {
+            let hi = std.f32.max(lin.r, std.f32.max(lin.g, lin.b))
+            let lo = std.f32.min(lin.r, std.f32.min(lin.g, lin.b))
+            if hi <= 1e-6 || lo >= 0.0 { return lin }
+            let k = std.f32.clamp(knee, 0.1, 0.98)
+            let dr = (hi - lin.r) / hi
+            let dg = (hi - lin.g) / hi
+            let db = (hi - lin.b) / hi
+            Vec3 {
+                r: hi * (1.0 - gamut_comp_ch(dr, k))
+                g: hi * (1.0 - gamut_comp_ch(dg, k))
+                b: hi * (1.0 - gamut_comp_ch(db, k))
+            }
+        }
+    }
+}
+
+/// Precomputed CST evaluator for hot per-pixel loops (zero heap allocations).
+@derive(Copy)
+pub struct CompiledCst {
+    pub enabled: bool
+    pub src_tf: TransferFn
+    pub dst_tf: TransferFn
+    pub mat: Mat3
+    pub is_identity_mat: bool
+    pub tone_map: ToneMapMode
+    pub gamut_map: GamutMapMode
+    pub max_in_nits: f32
+    pub max_out_nits: f32
+    pub sat_knee: f32
+}
+
+pub fn ColorSpaceTransform.compile(cst: ColorSpaceTransform) -> CompiledCst {
+    CompiledCst {
+        enabled: cst.enabled
+        src_tf: cst.src_transfer
+        dst_tf: cst.dst_transfer
+        mat: gamut_matrix(cst.src_gamut, cst.dst_gamut)
+        is_identity_mat: cst.src_gamut == cst.dst_gamut
+        tone_map: cst.tone_map
+        gamut_map: cst.gamut_map
+        max_in_nits: cst.max_in_nits
+        max_out_nits: cst.max_out_nits
+        sat_knee: cst.sat_knee
+    }
+}
+
+@inline(always)
+pub fn CompiledCst.apply(cst: CompiledCst, c: Vec3) -> Vec3 {
+    if !cst.enabled { return c }
+    let lin = decode_transfer(c, cst.src_tf)
+    let conv = if cst.is_identity_mat { lin } else { cst.mat.mul_vec3(lin) }
+    let mapped = apply_tone_map(conv, cst.tone_map, cst.max_in_nits, cst.max_out_nits)
+    let in_gamut = apply_gamut_map(mapped, cst.gamut_map, cst.sat_knee)
+    encode_transfer(in_gamut, cst.dst_tf)
+}
+
+/// Robertson (1968) Planckian locus + Bradford chromatic adaptation 3x3 matrix for Temp/Tint.
+/// `temp` in `[-1, 1]` maps to ~2776K..11976K anchored at 6500K (`temp = 0`).
+/// `tint` in `[-1, 1]` shifts along green-magenta isotemperature normal.
+pub fn white_balance_matrix(temp: f32, tint: f32) -> Mat3 {
+    if temp.abs() < 1e-5 && tint.abs() < 1e-5 { return Mat3.identity() }
+    let t = std.f32.clamp(temp, -1.0, 1.0).to_f64()
+    let ti = std.f32.clamp(tint, -1.0, 1.0).to_f64()
+    // CapCut Robertson cubic Kelvin mapping anchored at 6500K
+    let kelvin = std.f64.clamp(6500.0 - 1970.0 * t + 876.0 * t * t - 2630.0 * t * t * t, 2000.0, 18000.0)
+    // Kang et al. (2002) CIE 1931 Planckian locus chromaticity approximation (exact within 0.0002)
+    let inv_k = 1000.0 / kelvin
+    let inv_k2 = inv_k * inv_k
+    let inv_k3 = inv_k2 * inv_k
+    let x = if kelvin <= 4000.0 {
+        -0.2661239 * inv_k3 - 0.2343589 * inv_k2 + 0.8776956 * inv_k + 0.179910
+    } else {
+        -3.0258469 * inv_k3 + 2.1070379 * inv_k2 + 0.2226347 * inv_k + 0.240390
+    }
+    let x2 = x * x
+    let x3 = x2 * x
+    let y0 = if kelvin <= 2222.0 {
+        -1.1063814 * x3 - 1.34811020 * x2 + 2.18555832 * x - 0.20219683
+    } else if kelvin <= 4000.0 {
+        -0.9549476 * x3 - 1.37418593 * x2 + 2.09137015 * x - 0.16748867
+    } else {
+        3.0817580 * x3 - 5.87338670 * x2 + 3.75112997 * x - 0.37001483
+    }
+    // Shift perpendicular to Planckian locus for green/magenta tint
+    let dy = ti * 0.035
+    let dx = -ti * 0.012
+    let target_x = std.f64.clamp(x + dx, 0.15, 0.65)
+    let target_y = std.f64.clamp(y0 + dy, 0.15, 0.65)
+    let srgb_to_xyz = gamut_to_xyz(.Rec709)
+    let xyz_to_srgb = srgb_to_xyz.invert()
+    let cat = bradford_cat(0.3127, 0.3290, target_x, target_y)
+    xyz_to_srgb.mul_mat(cat).mul_mat(srgb_to_xyz)
+}

@@ -1,0 +1,278 @@
+/// BloodCut Native Auto-Updater UI:
+///   - Floating bottom-right Update Callout (respects BloodCut's 4-red rule, Obsidian & Drafting Stock tokens)
+///   - Single-layer "Novedades" Release Notes Modal with SHA-256 verification metadata
+///   - Preferencias -> Actualizaciones tab (feed URL editor, Local/LAN/GitHub presets, auto-check toggle)
+namespace bc_app
+
+priv fn fmt_bytes_mb(bytes: i64) -> str {
+    if bytes <= 0 { return "0,0 MB" }
+    let mb = bytes.to_f32() / 1_048_576.0
+    if mb < 1.0 {
+        let kb = std.num.max<i64>(bytes / 1024, 1)
+        "${kb} KB"
+    } else {
+        "${fmt_dec1(mb, false)} MB"
+    }
+}
+
+priv fn short_sha10(sha: str) -> str {
+    if sha.len() <= 10u64 { return sha.clone() }
+    sha[0u64..10u64].clone()
+}
+
+priv fn should_show_update_callout(s: AppState) -> bool {
+    if s.upd_modal_open || s.upd_callout_dismissed { return false }
+    if s.upd_status == 2u8 { return true }
+    if s.upd_status == 4u8 || s.upd_status == 5u8 || s.upd_status == 6u8 || s.upd_status == 7u8 { return true }
+    if s.upd_status == 8u8 && s.upd_manual_check { return true }
+    false
+}
+
+/// High-contrast neutral primary CTA button (`pal.ink` fill) used inside update surfaces
+/// to strictly preserve BloodCut's 4-red rule (Symbol, Exportar, Selection, Playhead).
+priv fn bc_button_ink(mut v: ui.View<Msg>, key: str, label: str, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(pal.ink)
+        hover_bg: .Some(pal.ink2)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 6.0)
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("t", label, v.style(ui.Style { color: .Some(pal.surface), font: font_label() }))
+    }
+}
+
+/// Non-blocking floating bottom-right Update Callout over Hub & Editor.
+pub fn draw_update_callout(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    if !should_show_update_callout(s) { return }
+    let edge_col = if pal.dark { pal.ink.with_alpha(0.16) } else { pal.ink.with_alpha(0.18) }
+    let wrap_st = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 16.0, bottom: 16.0 }, overlay: true })
+    v.col("upd_anchor", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, style: wrap_st }) { mut v =>
+        let card_st = v.style(ui.Style {
+            bg: .Some(pal.surface)
+            border: .Some(edge_col)
+            border_w: 1.0
+            radius: 10.0
+            pad: ui.Insets.all(14.0)
+            overlay: true
+            blocks_input: true
+        })
+        v.col("upd_card", ui.Box { w: .Fixed { pt: 332.0 }, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+            // Header: brand mark + version title + dismiss X
+            v.row("uc_hd", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.row("uc_l", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    draw_brand_symbol(mut v, "uc_sym", 15.0, pal)
+                    let heading = match s.upd_status {
+                        4u8 | 5u8 | 6u8 | 7u8 => "Actualizando a ${s.upd_remote_ver}"
+                        8u8 => "Error al actualizar"
+                        _ => "BloodCut ${s.upd_remote_ver}"
+                    }
+                    v.text("uc_t", heading, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                }
+                if s.upd_status == 2u8 || s.upd_status == 8u8 {
+                    bc_icon_button(mut v, "uc_x", .Quitar, 13.0, false, false, pal, .DismissUpdateCallout)
+                }
+            }
+
+            // State-specific content
+            match s.upd_status {
+                2u8 => {
+                    let sub = if !s.upd_title.is_empty() { s.upd_title.clone() } else { "Hay una versión nueva lista para instalar." }
+                    v.text("uc_sub", trunc_utf8(sub, 44u64), v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                    v.row("uc_act", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.row("uc_btns", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                            bc_button_ink(mut v, "uc_go", "Actualizar", pal, .InstallUpdate)
+                            bc_button_quiet(mut v, "uc_det", "Ver novedades", false, pal, .OpenUpdateModal)
+                        }
+                        if s.upd_size_bytes > 0 {
+                            v.text("uc_sz", fmt_bytes_mb(s.upd_size_bytes), v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                        }
+                    }
+                }
+                4u8 => {
+                    let p = std.f32.clamp(s.upd_progress, 0.02, 1.0)
+                    let fill_w = std.f32.round(304.0 * p)
+                    v.row("uc_bar", ui.Box { w: .Fixed { pt: 304.0 }, h: .Fixed { pt: 5.0 }, style: v.style(ui.Style { bg: .Some(pal.well), corners: .Capsule, clip_children: true }) }) { mut v =>
+                        v.rect("uc_fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fill, style: v.style(ui.Style { bg: .Some(pal.ink), corners: .Capsule }) })
+                    }
+                    v.row("uc_prog", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("uc_pl", "Descargando paquete", v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+                        let tot = if s.upd_bytes_total > 0 { s.upd_bytes_total } else { s.upd_size_bytes }
+                        let right_t = if tot > 0 { "${fmt_bytes_mb(s.upd_bytes_done)} de ${fmt_bytes_mb(tot)}" } else { fmt_bytes_mb(s.upd_bytes_done) }
+                        v.text("uc_pr", right_t, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    }
+                }
+                5u8 => {
+                    v.row("uc_bar5", ui.Box { w: .Fixed { pt: 304.0 }, h: .Fixed { pt: 5.0 }, style: v.style(ui.Style { bg: .Some(pal.node_on), corners: .Capsule }) }) { _ => () }
+                    v.text("uc_v5", "Verificando firma SHA-256", v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+                }
+                6u8 | 7u8 => {
+                    v.row("uc_bar6", ui.Box { w: .Fixed { pt: 304.0 }, h: .Fixed { pt: 5.0 }, style: v.style(ui.Style { bg: .Some(pal.node_on), corners: .Capsule }) }) { _ => () }
+                    v.text("uc_v6", "Instalando y reiniciando BloodCut", v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+                }
+                _ => {
+                    let err_t = if !s.upd_error.is_empty() { s.upd_error.clone() } else { "No se pudo completar la actualización." }
+                    v.text("uc_err", err_t, v.style(ui.Style { color: .Some(pal.signal), font: font_clip() }))
+                    v.row("uc_eb", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        bc_button_secondary(mut v, "uc_retry", "Reintentar", false, pal, .CheckUpdates { manual: true })
+                        bc_button_quiet(mut v, "uc_cls", "Cerrar", false, pal, .DismissUpdateCallout)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Single-layer Release Notes & Verified Install Modal (`Ver novedades`).
+pub fn draw_update_modal(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    if !s.upd_modal_open { return }
+    let back_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.72)), overlay: true, blocks_input: true })
+    v.col("um_back", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: back_st }) { mut v =>
+        let sheet_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 12.0, pad: ui.Insets.all(24.0), overlay: true })
+        v.col("um_sheet", ui.Box { w: .Fixed { pt: 500.0 }, h: .Hug, gap: 16.0, style: sheet_st }) { mut v =>
+            // Header
+            v.row("um_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("um_hl", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                    draw_brand_symbol(mut v, "um_sym", 19.0, pal)
+                    let ver_t = if !s.upd_remote_ver.is_empty() { "BloodCut ${s.upd_remote_ver}" } else { "Actualización de BloodCut" }
+                    v.text("um_t", ver_t, v.style(ui.Style { color: .Some(pal.ink), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) }))
+                }
+                if s.upd_status != 6u8 && s.upd_status != 7u8 {
+                    bc_icon_button(mut v, "um_x", .Quitar, 16.0, false, false, pal, .CloseUpdateModal)
+                }
+            }
+
+            if !s.upd_title.is_empty() {
+                v.text("um_sub", s.upd_title, v.style(ui.Style { color: .Some(pal.ink2), font: font_body() }))
+            }
+
+            // Real changelog list
+            let notes_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.all(14.0) })
+            v.col("um_notes", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: notes_st }) { mut v =>
+                v.text("um_nh", "Cambios en esta versión", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                if s.upd_notes.is_empty() {
+                    v.text("um_ne", "Mejoras de estabilidad, rendimiento y correcciones.", v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+                } else {
+                    let lim = std.num.min<u64>(s.upd_notes.len(), 6u64)
+                    for ni in 0..lim {
+                        v.row_ix(ni, ui.Box { w: .Fill, h: .Hug, align: .Start, gap: 8.0 }) { mut v =>
+                            v.text("d", "—", v.style(ui.Style { color: .Some(pal.ink3), font: font_label() }))
+                            v.text("t", s.upd_notes[ni], v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+                        }
+                    }
+                }
+            }
+
+            // Structured metadata grid (real label/value pairs — zero middle dots)
+            let meta_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.xy(14.0, 10.0) })
+            v.row("um_meta", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, style: meta_st }) { mut v =>
+                v.col("m_cur", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text("k", "Instalada", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    v.text("v", s.upd_current_ver, v.style(ui.Style { color: .Some(pal.ink2), font: font_data() }))
+                }
+                v.col("m_new", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text("k", "Nueva", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    v.text("v", s.upd_remote_ver, v.style(ui.Style { color: .Some(pal.ink), font: font_data() }))
+                }
+                v.col("m_sz", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text("k", "Descarga", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    v.text("v", fmt_bytes_mb(s.upd_size_bytes), v.style(ui.Style { color: .Some(pal.ink2), font: font_data() }))
+                }
+                if !s.upd_sha256.is_empty() {
+                    v.col("m_sha", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                        v.text("k", "SHA-256", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                        v.text("v", short_sha10(s.upd_sha256), v.style(ui.Style { color: .Some(pal.node_on), font: font_ruler() }))
+                    }
+                }
+            }
+
+            // Live progress or error inside modal
+            if s.upd_status == 4u8 || s.upd_status == 5u8 || s.upd_status == 6u8 || s.upd_status == 7u8 {
+                let p = if s.upd_status == 4u8 { std.f32.clamp(s.upd_progress, 0.02, 1.0) } else { 1.0 }
+                let bar_col = if s.upd_status == 4u8 { pal.ink } else { pal.node_on }
+                let fill_w = std.f32.round(452.0 * p)
+                v.col("um_pbox", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    v.row("um_bar", ui.Box { w: .Fixed { pt: 452.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(pal.well), corners: .Capsule, clip_children: true }) }) { mut v =>
+                        v.rect("um_f", ui.Box { w: .Fixed { pt: fill_w }, h: .Fill, style: v.style(ui.Style { bg: .Some(bar_col), corners: .Capsule }) })
+                    }
+                    let msg = match s.upd_status {
+                        4u8 => {
+                            let tot = if s.upd_bytes_total > 0 { s.upd_bytes_total } else { s.upd_size_bytes }
+                            "Descargando ${fmt_bytes_mb(s.upd_bytes_done)} de ${fmt_bytes_mb(tot)}"
+                        }
+                        5u8 => "Verificando firma SHA-256"
+                        _ => "Instalando y reiniciando BloodCut"
+                    }
+                    v.text("um_pt", msg, v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+                }
+            } else if s.upd_status == 8u8 && !s.upd_error.is_empty() {
+                v.text("um_err", s.upd_error, v.style(ui.Style { color: .Some(pal.signal), font: font_clip() }))
+            }
+
+            // Footer
+            v.row("um_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                if s.upd_status == 2u8 || s.upd_status == 8u8 {
+                    bc_button_quiet(mut v, "um_sk", "Omitir esta versión", false, pal, .SkipUpdateVersion)
+                    v.row("um_fr", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        bc_button_quiet(mut v, "um_no", "Ahora no", false, pal, .CloseUpdateModal)
+                        bc_button_ink(mut v, "um_in", "Descargar e instalar", pal, .InstallUpdate)
+                    }
+                } else {
+                    v.text("um_wait", "La app se va a reiniciar automáticamente al terminar.", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                }
+            }
+        }
+    }
+}
+
+/// 6th Preferences Tab: `Actualizaciones` (version status, editable feed URL, presets, auto-check toggle).
+pub fn draw_prefs_updates_tab(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    v.col("pr_upd", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        let row_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.xy(14.0, 12.0) })
+        // 1. Current Version + Status + Check/Install CTA
+        v.row("pu_stat", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+            v.col("pu_sl", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("h", "BloodCut ${s.upd_current_ver} (compilación ${s.upd_current_build})", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                let (st_txt, st_col) = match s.upd_status {
+                    1u8 => ("Buscando actualizaciones", pal.ink2)
+                    2u8 => ("Versión ${s.upd_remote_ver} disponible para instalar", pal.node_on)
+                    3u8 => ("Tenés la última versión instalada", pal.ink3)
+                    4u8 => ("Descargando ${s.upd_remote_ver}", pal.ink2)
+                    5u8 => ("Verificando firma SHA-256", pal.node_on)
+                    6u8 | 7u8 => ("Instalando y reiniciando", pal.node_on)
+                    8u8 => (if !s.upd_error.is_empty() { s.upd_error.clone() } else { "Error al consultar actualizaciones" }, pal.signal)
+                    _ => ("Listo para consultar el canal de publicación", pal.ink3)
+                }
+                v.text("d", st_txt, v.style(ui.Style { color: .Some(st_col), font: font_clip() }))
+            }
+            if s.upd_status == 2u8 {
+                bc_button_ink(mut v, "pu_go", "Ver e instalar", pal, .OpenUpdateModal)
+            } else {
+                bc_button_secondary(mut v, "pu_chk", if s.upd_status == 1u8 { "Buscando" } else { "Buscar ahora" }, s.upd_status == 1u8, pal, .CheckUpdates { manual: true })
+            }
+        }
+
+        // 2. Feed URL input + Quick Presets (Local / Red local / GitHub)
+        v.col("pu_feed", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: row_st }) { mut v =>
+            v.text("fl", "Origen de actualizaciones (latest.json)", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+            let fst = v.style(ui.Style { bg: .Some(pal.surface), color: .Some(pal.ink), border: .Some(pal.line), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(10.0, 6.0), font: font_ruler() })
+            v.field("pu_url", "https://.../latest.json o file:///...", s.upd_feed_url, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: fst }, |move u| .SetUpdateFeedUrl { url: move u })
+            v.row("pu_pre", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                v.text("pl", "Atajos", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                bc_button_quiet(mut v, "pr_loc", "Carpeta local", false, pal, .ApplyUpdateFeedPreset { idx: 0u8 })
+                bc_button_quiet(mut v, "pr_lan", "Red local", false, pal, .ApplyUpdateFeedPreset { idx: 1u8 })
+                bc_button_quiet(mut v, "pr_gh", "GitHub Releases", false, pal, .ApplyUpdateFeedPreset { idx: 2u8 })
+            }
+        }
+
+        // 3. Auto-check toggle
+        bc_toggle_row(mut v, "pu_auto", "Buscar actualizaciones automáticamente al abrir", s.upd_auto_check, pal, .ToggleUpdateAutoCheck)
+
+        // 4. Local publish command reference
+        v.col("pu_pub", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: row_st }) { mut v =>
+            v.text("h", "Publicar nueva versión desde esta Mac", v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+            v.text("c", "./scripts/publish_release.sh --version 1.1.0 --serve", v.style(ui.Style { color: .Some(pal.ink), font: font_ruler() }))
+        }
+    }
+}

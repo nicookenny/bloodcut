@@ -1,0 +1,11 @@
+Package {
+    name: "bc_timeline"
+    caps: []
+    deps: [
+        Dep { name: "bc_time" }
+        Dep { name: "bc_color" }
+    ]
+    test_deps: [
+        Dep { name: "verify", source: .Blood }
+    ]
+}

@@ -1,0 +1,308 @@
+/// BloodCut 1:1 `Todas las acciones` Command Palette (all 37 actions in 3 columns, `⌘K` / `Más acciones`),
+/// `Grabar` 3-Card Modal (`Voz / Pantalla / Cámara`), Media Bin Context Menu (`BibMenu`),
+/// and 12 Crisp Vector Stickers Painter (`paint_sticker_graphic`).
+namespace bc_app
+
+priv fn palette_matches(label: str, query: str) -> bool {
+    if query.is_empty() { return true }
+    let hb: [u8] = label; let nb: [u8] = query
+    if nb.len() > hb.len() { return false }
+    let limit = hb.len() - nb.len() + 1u64
+    for i in 0..limit {
+        let ok = true
+        for j in 0..nb.len() {
+            let a = hb[i + j]; let b = nb[j]
+            let al = if a >= 65u8 && a <= 90u8 { a + 32u8 } else { a }
+            let bl = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+            if al != bl { ok = false; break }
+        }
+        if ok { return true }
+    }
+    false
+}
+
+/// 1:1 `Todas las acciones` Command Palette (`AccBuscador.jpg`) — ALL 37 real actions in 3 columns + live search!
+pub fn draw_command_palette_modal(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let col1: [(u8, str, str); 12] = [
+        (1u8, "Cortar acá", "B"),
+        (2u8, "Cortar lo anterior", "Q"),
+        (3u8, "Cortar lo siguiente", "W"),
+        (4u8, "Separar por escenas", ""),
+        (5u8, "Cortar los silencios", ""),
+        (6u8, "Cerrar todos los huecos", ""),
+        (7u8, "Generar subtítulos (Whisper)", ""),
+        (8u8, "Cortar por texto", ""),
+        (9u8, "Sumar título", ""),
+        (10u8, "Título detrás de la persona", ""),
+        (11u8, "Importar subtítulos .srt", ""),
+        (12u8, "Exportar subtítulos .srt", ""),
+    ]
+    let col2: [(u8, str, str); 13] = [
+        (13u8, "Duplicar clip", "⌘D"),
+        (14u8, "Congelar este cuadro", "F"),
+        (15u8, "Reproducir al revés", ""),
+        (16u8, "Rampa de velocidad", ""),
+        (17u8, "Desactivar clip", "V"),
+        (18u8, "Agrupar como clip combinado", "⌥G"),
+        (19u8, "Separar audio del video", ""),
+        (20u8, "Limpiar voz", ""),
+        (21u8, "Nivelar volumen (LUFS)", ""),
+        (22u8, "Marcar los pulsos", ""),
+        (23u8, "Grabar voz en vivo", "⇧R"),
+        (24u8, "Copiar ajustes", "⇧⌘C"),
+        (25u8, "Pegar ajustes", "⇧⌘V"),
+    ]
+    let col3: [(u8, str, str); 12] = [
+        (26u8, "Recortar el cuadro", ""),
+        (27u8, "Espejar horizontal", ""),
+        (28u8, "Rotar 90°", ""),
+        (29u8, "Quitar el fondo (IA)", ""),
+        (30u8, "Subir definición a 4K", ""),
+        (31u8, "Estabilizar pulso", ""),
+        (32u8, "Reencuadrar en vertical 9:16", ""),
+        (33u8, "Sumar capa de ajuste", ""),
+        (34u8, "Guardar este cuadro como foto", ""),
+        (35u8, "Agregar marcador", "M"),
+        (36u8, "Elegir portada", ""),
+        (37u8, "Mostrar guías del cuadro", ""),
+    ]
+
+    let back_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.72)), overlay: true, blocks_input: true })
+    v.col("cmd_back", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: back_st }) { mut v =>
+        let sh_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 12.0, pad: ui.Insets.all(20.0), overlay: true })
+        v.col("cmd_sheet", ui.Box { w: .Fixed { pt: 860.0 }, h: .Fixed { pt: 520.0 }, gap: 14.0, style: sh_st }) { mut v =>
+            // Search header
+            v.row("cmd_hd", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, gap: 10.0 }) { mut v =>
+                let sr_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.xy(12.0, 0.0) })
+                v.row("cmd_sr", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0, style: sr_st }) { mut v =>
+                    draw_bc_icon(mut v, "cs_ic", .Buscar, 15.0, pal.ink3, false)
+                    let fst = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(pal.ink), font: font_body() })
+                    v.field("cmd_q", "Buscar entre 37 acciones (ej. fondo, subtítulos, silencios, rampa...)", s.cmd_palette_query, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: fst }, |move q| .SetCmdPaletteQuery { query: move q })
+                }
+                bc_icon_button(mut v, "cmd_x", .Quitar, 16.0, false, false, pal, .CloseCmdPalette)
+            }
+
+            // 3 Clean Columns
+            v.scroll("cmd_cols_sc", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.row("cmd_cols", ui.Box { w: .Fill, h: .Hug, gap: 16.0, align: .Start }) { mut v =>
+                    draw_palette_column("Cortes y texto", col1, s.cmd_palette_query, mut v, pal)
+                    draw_palette_column_13("Clip y sonido", col2, s.cmd_palette_query, mut v, pal)
+                    draw_palette_column("Imagen y línea de tiempo", col3, s.cmd_palette_query, mut v, pal)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_palette_column(title: str, items: [(u8, str, str); 12], q: str, mut v: ui.View<Msg>, pal: Palette) {
+    v.col("pc_${title}", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        v.text("h", title, v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        for i in 0..12u64 {
+            let (id, lbl, k) = items[i]
+            if palette_matches(lbl, q) { draw_palette_row(id, lbl, k, mut v, pal) }
+        }
+    }
+}
+
+priv fn draw_palette_column_13(title: str, items: [(u8, str, str); 13], q: str, mut v: ui.View<Msg>, pal: Palette) {
+    v.col("pc_${title}", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        v.text("h", title, v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        for i in 0..13u64 {
+            let (id, lbl, k) = items[i]
+            if palette_matches(lbl, q) { draw_palette_row(id, lbl, k, mut v, pal) }
+        }
+    }
+}
+
+priv fn draw_palette_row(id: u8, label: str, key_str: str, mut v: ui.View<Msg>, pal: Palette) {
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0) })
+    v.row("pr_${id}", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween, style: st }) { mut v =>
+        v.on_click(.RunPaletteAction { id })
+        v.text("l", label, v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+        if !key_str.is_empty() {
+            v.text("k", key_str, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+        }
+    }
+}
+
+/// 1:1 `Grabar` 3-Card Modal (`BibGrabar.jpg`: Voz / Pantalla / Cámara, real macOS mic, Cuenta atrás).
+pub fn draw_record_modal(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let back_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.72)), overlay: true, blocks_input: true })
+    v.col("rec_back", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: back_st }) { mut v =>
+        let sh_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 12.0, pad: ui.Insets.all(24.0), overlay: true })
+        v.col("rec_sheet", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 18.0, style: sh_st }) { mut v =>
+            v.row("rh", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "Grabar", v.style(ui.Style { color: .Some(pal.ink), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) }))
+                bc_icon_button(mut v, "rx", .Quitar, 16.0, false, false, pal, .CloseRecordModal)
+            }
+
+            // 3 Mode Cards (`Voz`, `Pantalla`, `Cámara`)
+            v.row("r_cards", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                draw_rec_card("rc_0", .GrabarVoz, "Voz", "Locución en A4", s.record_mode == 0u8, mut v, pal, .SetRecordMode { mode: 0u8 })
+                draw_rec_card("rc_1", .GrabarPantalla, "Pantalla", "Captura de escritorio", s.record_mode == 1u8, mut v, pal, .SetRecordMode { mode: 1u8 })
+                draw_rec_card("rc_2", .GrabarCamara, "Cámara", "FaceTime / Webcam", s.record_mode == 2u8, mut v, pal, .SetRecordMode { mode: 2u8 })
+            }
+
+            // Real macOS Mic + Countdown row
+            let row_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.xy(14.0, 10.0) })
+            v.col("r_opts", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                v.row("rmic", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                    v.text("k", "Micrófono", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                    v.text("v", s.audio_in_device, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                }
+                v.row("rcd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                    v.text("k", "Cuenta atrás", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                    let cd_lbl = if s.record_countdown == 0u8 { "Sin cuenta" } else { "${s.record_countdown} s" }
+                    bc_button_quiet(mut v, "cd_btn", cd_lbl, true, pal, .CycleRecordCountdown)
+                }
+            }
+
+            v.row("r_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                bc_button_secondary(mut v, "r_can", "Cancelar", false, pal, .CloseRecordModal)
+                bc_button_primary(mut v, "r_go", "Empezar a grabar", pal, .StartVoiceRecording)
+            }
+        }
+    }
+}
+
+priv fn draw_rec_card(key: str, ic: BcIcon, title: str, sub: str, sel: bool, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 8.0
+        border: if sel { .Some(pal.crimson) } else { .Some(pal.line) }, border_w: if sel { 2.0 } else { 1.0 }
+        pad: ui.Insets.all(14.0)
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 92.0 }, align: .Center, justify: .Center, gap: 6.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        draw_bc_icon(mut v, "ic", ic, 22.0, if sel { pal.ink } else { pal.ink2 }, false)
+        v.text("t", title, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+        v.text("s", sub, v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+    }
+}
+
+/// 1:1 Media Bin Right-Click Context Menu (`BibMenu.jpg`).
+pub fn draw_media_ctx_menu(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let .Some(aid) = s.media_ctx_asset_id else { return }
+    let is_off = false
+    for i in 0..s.proj.assets.len() { if s.proj.assets[i].id == aid { is_off = s.proj.assets[i].offline; break } }
+    let mx = std.f32.clamp(s.media_ctx_x, 80.0, 460.0)
+    let my = std.f32.clamp(s.media_ctx_y, 70.0, 520.0)
+    let back_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), overlay: true, blocks_input: true })
+    v.stack("mctx_back", ui.Box { w: .Fill, h: .Fill, style: back_st }) { mut v =>
+        v.on_click(.CloseMediaCtxMenu)
+        let pad_st = v.style(ui.Style { pad: ui.Insets { left: mx, top: my, right: 0.0, bottom: 0.0 } })
+        v.col("mctx_pos", ui.Box { w: .Hug, h: .Hug, style: pad_st }) { mut v =>
+            let box_st = v.style(ui.Style { bg: .Some(pal.surface), border: .Some(pal.line), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(6.0), overlay: true })
+            v.col("mctx_box", ui.Box { w: .Fixed { pt: 224.0 }, h: .Hug, gap: 2.0, style: box_st }) { mut v =>
+                draw_mctx_item("m_add", "Sumar a la línea de tiempo", false, mut v, pal, .AppendAsset { asset_id: aid })
+                draw_mctx_item("m_prx", "Crear copia liviana", false, mut v, pal, .CreateProxyForAsset { asset_id: aid })
+                draw_mctx_item("m_off", if is_off { "Reconectar archivo" } else { "Marcar sin conexión" }, false, mut v, pal, if is_off { .ReconnectAsset { asset_id: aid } } else { .ToggleAssetOffline { asset_id: aid } })
+                draw_mctx_item("m_del", "Quitar de la biblioteca", true, mut v, pal, .DeleteAssetFromPool { asset_id: aid })
+            }
+        }
+    }
+}
+
+priv fn draw_mctx_item(key: str, lbl: str, danger: bool, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style { hover_bg: .Some(pal.raised), radius: 5.0, pad: ui.Insets.xy(10.0, 6.0) })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("t", lbl, v.style(ui.Style { color: .Some(if danger { pal.signal } else { pal.ink }), font: font_label() }))
+    }
+}
+
+/// All 12 official crisp vector sticker names (`Stickers` library tab -> track `S1`).
+pub fn sticker_name(id: u8) -> str {
+    match id {
+        0u8 => "Flecha"
+        1u8 => "Estrella"
+        2u8 => "Círculo"
+        3u8 => "Rayo"
+        4u8 => "Onda"
+        5u8 => "Destello"
+        6u8 => "Recuadro"
+        7u8 => "Cámara"
+        8u8 => "Marca"
+        9u8 => "Pulso"
+        10u8 => "Mira"
+        _ => "Sello"
+    }
+}
+
+/// Draws any of the 12 official vector stickers into `ui.canvas` at `(ox, oy)` scaled to `size`!
+pub fn paint_sticker_graphic(mut c: ui.canvas.Ctx, id: u8, ox: f32, oy: f32, size: f32, ink: ui.Color) {
+    let s = size / 24.0
+    let st = ui.canvas.StrokeStyle { width: std.f32.max(2.0 * s, 1.5), ink, caps: ui.CAP_ROUND }
+    match id {
+        0u8 => { // Flecha
+            c.line(ui.canvas.Pt.new(ox + 4.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 20.0 * s, oy + 12.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 14.0 * s, oy + 6.0 * s), ui.canvas.Pt.new(ox + 20.0 * s, oy + 12.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 14.0 * s, oy + 18.0 * s), ui.canvas.Pt.new(ox + 20.0 * s, oy + 12.0 * s), st)
+        }
+        1u8 => { // Estrella
+            c.line(ui.canvas.Pt.new(ox + 12.0 * s, oy + 3.0 * s), ui.canvas.Pt.new(ox + 14.5 * s, oy + 9.5 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 14.5 * s, oy + 9.5 * s), ui.canvas.Pt.new(ox + 21.0 * s, oy + 12.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 21.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 14.5 * s, oy + 14.5 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 14.5 * s, oy + 14.5 * s), ui.canvas.Pt.new(ox + 12.0 * s, oy + 21.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 12.0 * s, oy + 21.0 * s), ui.canvas.Pt.new(ox + 9.5 * s, oy + 14.5 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 9.5 * s, oy + 14.5 * s), ui.canvas.Pt.new(ox + 3.0 * s, oy + 12.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 3.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 9.5 * s, oy + 9.5 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 9.5 * s, oy + 9.5 * s), ui.canvas.Pt.new(ox + 12.0 * s, oy + 3.0 * s), st)
+        }
+        2u8 => { // Círculo
+            c.arc(ui.canvas.Pt.new(ox + 12.0 * s, oy + 12.0 * s), 8.0 * s, 0.0, 6.28318, st)
+            c.arc(ui.canvas.Pt.new(ox + 12.0 * s, oy + 12.0 * s), 3.0 * s, 0.0, 6.28318, st)
+        }
+        3u8 => { // Rayo
+            c.line(ui.canvas.Pt.new(ox + 14.0 * s, oy + 3.0 * s), ui.canvas.Pt.new(ox + 6.0 * s, oy + 13.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 6.0 * s, oy + 13.0 * s), ui.canvas.Pt.new(ox + 12.5 * s, oy + 13.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 12.5 * s, oy + 13.0 * s), ui.canvas.Pt.new(ox + 10.0 * s, oy + 21.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 10.0 * s, oy + 21.0 * s), ui.canvas.Pt.new(ox + 18.0 * s, oy + 11.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 18.0 * s, oy + 11.0 * s), ui.canvas.Pt.new(ox + 11.5 * s, oy + 11.0 * s), st)
+        }
+        4u8 => { // Onda
+            c.quad_bezier(ui.canvas.Pt.new(ox + 3.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 7.5 * s, oy + 5.0 * s), ui.canvas.Pt.new(ox + 12.0 * s, oy + 12.0 * s), st)
+            c.quad_bezier(ui.canvas.Pt.new(ox + 12.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 16.5 * s, oy + 19.0 * s), ui.canvas.Pt.new(ox + 21.0 * s, oy + 12.0 * s), st)
+        }
+        5u8 => { // Destello
+            c.line(ui.canvas.Pt.new(ox + 12.0 * s, oy + 3.0 * s), ui.canvas.Pt.new(ox + 12.0 * s, oy + 21.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 3.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 21.0 * s, oy + 12.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 6.0 * s, oy + 6.0 * s), ui.canvas.Pt.new(ox + 18.0 * s, oy + 18.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 18.0 * s, oy + 6.0 * s), ui.canvas.Pt.new(ox + 6.0 * s, oy + 18.0 * s), st)
+        }
+        6u8 => { // Recuadro escuadra
+            c.line(ui.canvas.Pt.new(ox + 4.0 * s, oy + 9.0 * s), ui.canvas.Pt.new(ox + 4.0 * s, oy + 4.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 4.0 * s, oy + 4.0 * s), ui.canvas.Pt.new(ox + 9.0 * s, oy + 4.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 15.0 * s, oy + 4.0 * s), ui.canvas.Pt.new(ox + 20.0 * s, oy + 4.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 20.0 * s, oy + 4.0 * s), ui.canvas.Pt.new(ox + 20.0 * s, oy + 9.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 20.0 * s, oy + 15.0 * s), ui.canvas.Pt.new(ox + 20.0 * s, oy + 20.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 20.0 * s, oy + 20.0 * s), ui.canvas.Pt.new(ox + 15.0 * s, oy + 20.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 9.0 * s, oy + 20.0 * s), ui.canvas.Pt.new(ox + 4.0 * s, oy + 20.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 4.0 * s, oy + 20.0 * s), ui.canvas.Pt.new(ox + 4.0 * s, oy + 15.0 * s), st)
+        }
+        7u8 => { // Cámara
+            paint_bc_icon(mut c, .GrabarCamara, ox + 2.0 * s, oy + 2.0 * s, 20.0 * s, ink, false)
+        }
+        8u8 => { // Marca
+            paint_bc_icon(mut c, .Marcador, ox + 2.0 * s, oy + 2.0 * s, 20.0 * s, ink, false)
+        }
+        9u8 => { // Pulso
+            c.line(ui.canvas.Pt.new(ox + 2.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 7.0 * s, oy + 12.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 7.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 10.0 * s, oy + 5.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 10.0 * s, oy + 5.0 * s), ui.canvas.Pt.new(ox + 14.0 * s, oy + 19.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 14.0 * s, oy + 19.0 * s), ui.canvas.Pt.new(ox + 17.0 * s, oy + 12.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 17.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 22.0 * s, oy + 12.0 * s), st)
+        }
+        10u8 => { // Mira
+            c.arc(ui.canvas.Pt.new(ox + 12.0 * s, oy + 12.0 * s), 7.0 * s, 0.0, 6.28318, st)
+            c.line(ui.canvas.Pt.new(ox + 12.0 * s, oy + 2.0 * s), ui.canvas.Pt.new(ox + 12.0 * s, oy + 7.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 12.0 * s, oy + 17.0 * s), ui.canvas.Pt.new(ox + 12.0 * s, oy + 22.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 2.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 7.0 * s, oy + 12.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 17.0 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 22.0 * s, oy + 12.0 * s), st)
+        }
+        _ => { // Sello
+            c.arc(ui.canvas.Pt.new(ox + 12.0 * s, oy + 12.0 * s), 8.5 * s, 0.0, 6.28318, st)
+            c.line(ui.canvas.Pt.new(ox + 7.5 * s, oy + 12.0 * s), ui.canvas.Pt.new(ox + 10.5 * s, oy + 15.0 * s), st)
+            c.line(ui.canvas.Pt.new(ox + 10.5 * s, oy + 15.0 * s), ui.canvas.Pt.new(ox + 16.5 * s, oy + 9.0 * s), st)
+        }
+    }
+}

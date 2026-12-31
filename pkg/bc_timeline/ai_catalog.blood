@@ -1,0 +1,501 @@
+/// Persistent Programmable AI Catalog for BloodCut (`~/.bloodcut/catalog/catalog.json`):
+/// Allows BOTH the user inside BloodCut UI AND any AI agent via MCP to invent, persist,
+/// and reuse brand-new procedural Animations (IDs 100..254), Transitions (IDs 10..254),
+/// Artistic Styles/Filters (IDs 20..254), and Quick Effects (IDs 10..254) live in real time!
+namespace bc_timeline
+
+/// Procedural custom animation stored persistently in `~/.bloodcut/catalog/catalog.json`.
+@derive(Eq, Show, std.Json)
+pub struct CustomAnimDef {
+    pub id: u8 = 100u8
+    pub name: str = "Animación IA"
+    pub description: str = ""
+    pub group: AnimGroup = .In
+    pub easing: str = "ease_out"   // linear | ease_in | ease_out | ease_in_out | bounce | elastic | spring | pulse | step
+    pub dx_start: f32 = 0.0
+    pub dx_end: f32 = 0.0
+    pub dy_start: f32 = 0.0
+    pub dy_end: f32 = 0.0
+    pub scale_start: f32 = 1.0
+    pub scale_end: f32 = 1.0
+    pub rot_start: f32 = 0.0
+    pub rot_end: f32 = 0.0
+    pub opacity_start: f32 = 1.0
+    pub opacity_end: f32 = 1.0
+    pub flash_white: f32 = 0.0
+    pub flash_black: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub rgb_split: f32 = 0.0
+    pub osc_freq: f32 = 0.0        // cycles over animation duration (0 = no oscillation)
+    pub osc_amp: f32 = 0.0         // oscillation amplitude (applied to dx/rot/scale)
+    pub wipe_mode: u8 = 0u8        // 0=none, 1=horizontal open, 2=vertical open
+    pub created_by: str = "IA"
+}
+
+/// Procedural custom cut transition stored persistently in `~/.bloodcut/catalog/catalog.json`.
+@derive(Eq, Show, std.Json)
+pub struct CustomTransDef {
+    pub id: u8 = 10u8
+    pub name: str = "Transición IA"
+    pub description: str = ""
+    pub mode: str = "crossfade"    // crossfade | dip_color | wipe | slide | zoom_punch | whip_blur | flash | glitch | iris_circle | spin
+    pub angle_deg: f32 = 0.0       // wipe / slide direction in degrees
+    pub softness: f32 = 0.08       // feather width [0.005..0.5]
+    pub dip_hex: u32 = 0x0a0a0bu32 // dip color or flash tint
+    pub zoom_amount: f32 = 0.45    // zoom punch / spin scale kick
+    pub rot_deg: f32 = 30.0        // spin angle
+    pub blur_amount: f32 = 0.45    // directional / whip blur peak
+    pub rgb_split: f32 = 0.45      // chromatic aberration glitch peak
+    pub flash_peak: f32 = 0.75     // flash intensity at midpoint
+    pub default_ms: i64 = 550
+    pub created_by: str = "IA"
+}
+
+/// Procedural custom artistic shader / filter stored persistently in `~/.bloodcut/catalog/catalog.json`.
+@derive(Eq, Show, std.Json)
+pub struct CustomStyleDef {
+    pub id: u8 = 20u8
+    pub name: str = "Estilo IA"
+    pub description: str = ""
+    pub base_shader: u8 = 0u8      // 0=custom grade/fx, 1=Gouache, 2=Carbonilla, 3=Trama, 4=Serigrafía, 5=Cianotipo, 6=Super 8, 7=Térmica
+    pub palette_c0: u32 = 0x101218u32
+    pub palette_c1: u32 = 0x3b6e8cu32
+    pub palette_c2: u32 = 0xd1bc8cu32
+    pub palette_c3: u32 = 0xf5f2ebu32
+    pub use_palette: bool = false
+    pub contrast: f32 = 1.08
+    pub saturation: f32 = 1.05
+    pub warmth: f32 = 0.0          // [-1..+1]
+    pub tint: f32 = 0.0            // [-1..+1]
+    pub grain: f32 = 0.0           // [0..1]
+    pub vignette: f32 = 0.0        // [0..1]
+    pub posterize_levels: u8 = 0u8 // 0=off, 2..12 quantized color steps
+    pub scanlines: f32 = 0.0       // [0..1] CRT/VHS horizontal scanlines
+    pub chroma_shift: f32 = 0.0    // [0..1] RGB chromatic fringing
+    pub edge_ink: f32 = 0.0        // [0..1] Sobel comic/ink edge outlines
+    pub created_by: str = "IA"
+}
+
+/// Reusable custom quick effect preset stored persistently in `~/.bloodcut/catalog/catalog.json`.
+@derive(Eq, Show, std.Json)
+pub struct CustomEffectDef {
+    pub id: u8 = 10u8
+    pub name: str = "Efecto IA"
+    pub description: str = ""
+    pub vignette: f32 = 0.0
+    pub blur: f32 = 0.0
+    pub mono: bool = false
+    pub art_style_id: u8 = 0u8
+    pub art_intensity: f32 = 0.85
+    pub exposure: f32 = 0.0
+    pub contrast: f32 = 1.0
+    pub saturation: f32 = 1.0
+    pub temp: f32 = 0.0
+    pub created_by: str = "IA"
+}
+
+/// Root persistent catalog serialized to `~/.bloodcut/catalog/catalog.json`.
+@derive(Eq, Show, std.Json)
+pub struct AiCatalog {
+    pub version: u32 = 1u32
+    pub animations: Vec<CustomAnimDef> = []
+    pub transitions: Vec<CustomTransDef> = []
+    pub styles: Vec<CustomStyleDef> = []
+    pub effects: Vec<CustomEffectDef> = []
+}
+
+pub fn AiCatalog.empty() -> AiCatalog { AiCatalog {} }
+
+pub fn ai_catalog_to_json(c: AiCatalog) -> str {
+    let raw = std.json.encode(c)
+    try { std.json.format_pretty(raw)? } catch { std.json.Bad { .. } => raw }
+}
+
+pub fn ai_catalog_from_json(txt: str) -> Option<AiCatalog> {
+    try { .Some(std.json.decode<AiCatalog>(txt)?) } catch { _ => .None }
+}
+
+pub fn next_custom_anim_id(cat: AiCatalog) -> u8 {
+    let max_id: u8 = 99u8
+    for i in 0..cat.animations.len() {
+        if cat.animations[i].id > max_id && cat.animations[i].id < 254u8 { max_id = cat.animations[i].id }
+    }
+    max_id + 1u8
+}
+
+pub fn next_custom_trans_id(cat: AiCatalog) -> u8 {
+    let max_id: u8 = 49u8
+    for i in 0..cat.transitions.len() {
+        if cat.transitions[i].id > max_id && cat.transitions[i].id < 254u8 { max_id = cat.transitions[i].id }
+    }
+    max_id + 1u8
+}
+
+pub fn next_custom_style_id(cat: AiCatalog) -> u8 {
+    let max_id: u8 = 19u8
+    for i in 0..cat.styles.len() {
+        if cat.styles[i].id > max_id && cat.styles[i].id < 254u8 { max_id = cat.styles[i].id }
+    }
+    max_id + 1u8
+}
+
+pub fn next_custom_effect_id(cat: AiCatalog) -> u8 {
+    let max_id: u8 = 9u8
+    for i in 0..cat.effects.len() {
+        if cat.effects[i].id > max_id && cat.effects[i].id < 254u8 { max_id = cat.effects[i].id }
+    }
+    max_id + 1u8
+}
+
+pub fn find_custom_anim(anims: [CustomAnimDef], id: u8) -> Option<CustomAnimDef> {
+    for i in 0..anims.len() {
+        if anims[i].id == id { return .Some(anims[i].clone()) }
+    }
+    .None
+}
+
+pub fn find_custom_trans(trans: [CustomTransDef], id: u8) -> Option<CustomTransDef> {
+    for i in 0..trans.len() {
+        if trans[i].id == id { return .Some(trans[i].clone()) }
+    }
+    .None
+}
+
+pub fn find_custom_style(styles: [CustomStyleDef], id: u8) -> Option<CustomStyleDef> {
+    for i in 0..styles.len() {
+        if styles[i].id == id { return .Some(styles[i].clone()) }
+    }
+    .None
+}
+
+pub fn find_custom_effect(effects: [CustomEffectDef], id: u8) -> Option<CustomEffectDef> {
+    for i in 0..effects.len() {
+        if effects[i].id == id { return .Some(effects[i].clone()) }
+    }
+    .None
+}
+
+/// All 24 clean-room built-in CapCut-class Cut Transitions (`1..24`; `0 = Corte seco`; `50..254 = Custom AI`).
+pub fn builtin_transition_name(id: u8) -> str {
+    match id {
+        0u8  => "Corte seco"
+        1u8  => "Disolución"
+        2u8  => "Corte a negro"
+        3u8  => "Barrido derecho"
+        4u8  => "Corte a blanco"
+        5u8  => "Barrido izquierdo"
+        6u8  => "Barrido arriba"
+        7u8  => "Barrido abajo"
+        8u8  => "Diagonal 45°"
+        9u8  => "Zoom acercar"
+        10u8 => "Zoom alejar"
+        11u8 => "Látigo horizontal"
+        12u8 => "Látigo vertical"
+        13u8 => "Giro 90°"
+        14u8 => "Empuje lateral"
+        15u8 => "Sacudida cámara"
+        16u8 => "Flash blanco"
+        17u8 => "Quemadura cine"
+        18u8 => "Destello anamórfico"
+        19u8 => "Persiana veneciana"
+        20u8 => "Glitch RGB"
+        21u8 => "Distorsión VHS"
+        22u8 => "Iris circular"
+        23u8 => "Mosaico pixelado"
+        24u8 => "Espejo partido"
+        _    => "Disolución"
+    }
+}
+
+/// All 24 clean-room built-in CapCut-class Video Effects (`1..24`; `0 = Ninguno`).
+pub fn builtin_video_fx_name(id: u8) -> str {
+    match id {
+        0u8  => "Ninguno"
+        1u8  => "Película 35mm"
+        2u8  => "VHS 1994"
+        3u8  => "TV CRT"
+        4u8  => "Quemadura de rollo"
+        5u8  => "Viñeta cine"
+        6u8  => "B&N Plata"
+        7u8  => "Sepia cálido"
+        8u8  => "Halación roja"
+        9u8  => "Desenfoque suave"
+        10u8 => "Desenfoque radial"
+        11u8 => "Glow / Sueño"
+        12u8 => "Destello anamórfico"
+        13u8 => "Ojo de pez"
+        14u8 => "Enfoque tilt-shift"
+        15u8 => "Prisma cromático"
+        16u8 => "Glitch RGB"
+        17u8 => "Cromático VHS"
+        18u8 => "Espejo doble"
+        19u8 => "4 pantallas 2×2"
+        20u8 => "Temblor de cámara"
+        21u8 => "Estroboscópico"
+        22u8 => "Pixelado retro"
+        23u8 => "Contorno neón"
+        24u8 => "Negativo"
+        _    => "Ninguno"
+    }
+}
+
+pub fn transition_label(id: u8, custom: [CustomTransDef]) -> str {
+    if id <= 24u8 { return builtin_transition_name(id) }
+    if find_custom_trans(custom, id) is .Some(t) { t.name } else { "Disolución" }
+}
+
+priv fn eval_named_easing(u_in: f32, name: str) -> f32 {
+    let u = std.f32.clamp(u_in, 0.0, 1.0)
+    if name == "linear" { u }
+    else if name == "ease_in" { u * u * u }
+    else if name == "ease_in_out" { u * u * (3.0 - 2.0 * u) }
+    else if name == "bounce" {
+        if u < 0.3636 { 7.5625 * u * u }
+        else if u < 0.7272 { let t = u - 0.5454; 7.5625 * t * t + 0.75 }
+        else if u < 0.9090 { let t = u - 0.8181; 7.5625 * t * t + 0.9375 }
+        else { let t = u - 0.9545; 7.5625 * t * t + 0.984375 }
+    } else if name == "elastic" {
+        if u <= 0.001 { 0.0 } else if u >= 0.999 { 1.0 }
+        else { 1.0 - std.f32.exp(-7.0 * u) * std.f32.cos(u * 18.8495) }
+    } else if name == "spring" {
+        1.0 - std.f32.exp(-5.5 * u) * std.f32.cos(u * 11.0)
+    } else if name == "pulse" {
+        std.f32.sin(u * 3.14159265)
+    } else if name == "step" {
+        std.f32.floor(u * 6.0) / 6.0
+    } else {
+        // default ease_out
+        let inv = 1.0 - u
+        1.0 - inv * inv * inv
+    }
+}
+
+/// Evaluates a custom AI animation definition at normalized progress `u` in `[0, 1]`.
+pub fn eval_custom_anim(def: CustomAnimDef, u_in: f32) -> AnimSample {
+    let u = std.f32.clamp(u_in, 0.0, 1.0)
+    let e = eval_named_easing(u, def.easing)
+    let bell = std.f32.sin(u * 3.14159265)
+    let osc = if def.osc_freq > 0.01 { std.f32.sin(u * 6.2831853 * def.osc_freq) * def.osc_amp } else { 0.0 }
+
+    let out = AnimSample.identity()
+    out.dx_norm = def.dx_start + (def.dx_end - def.dx_start) * e + osc * 0.06
+    out.dy_norm = def.dy_start + (def.dy_end - def.dy_start) * e
+    let sc = std.f32.max(def.scale_start + (def.scale_end - def.scale_start) * e + osc * 0.14, 0.04)
+    out.scale_x = sc
+    out.scale_y = sc
+    out.rot_deg = def.rot_start + (def.rot_end - def.rot_start) * e + osc * 16.0
+    out.opacity_mul = std.f32.clamp(def.opacity_start + (def.opacity_end - def.opacity_start) * e, 0.0, 1.0)
+
+    let peak = match def.group { .In => 1.0 - u, .Out => u, .Combo => bell }
+    out.flash_white = std.f32.clamp(def.flash_white * peak, 0.0, 1.0)
+    out.flash_black = std.f32.clamp(def.flash_black * peak, 0.0, 1.0)
+    out.blur_amount = std.f32.clamp(def.blur * peak, 0.0, 1.0)
+    out.rgb_split = std.f32.clamp(def.rgb_split * peak, 0.0, 1.0)
+    if def.wipe_mode == 1u8 {
+        out.wipe_open = match def.group { .Out => 1.0 - e, _ => e }
+        out.wipe_vertical = false
+    } else if def.wipe_mode == 2u8 {
+        out.wipe_open = match def.group { .Out => 1.0 - e, _ => e }
+        out.wipe_vertical = true
+    }
+    out
+}
+
+/// Evaluates built-in (1..62) OR custom AI (100..254) animations on `clip` at `timeline_t`.
+pub fn eval_clip_animations_with_catalog(clip: Clip, timeline_t: bc_time.Time, custom: [CustomAnimDef]) -> AnimSample {
+    let dur_ms = std.num.max<i64>(clip.range.duration.to_ms(), 100)
+    let local_ms = std.num.clamp<i64>(timeline_t.sub(clip.range.start).to_ms(), 0, dur_ms)
+
+    if clip.anim_combo > 0u8 {
+        let period = std.num.max<i64>(clip.anim_combo_ms, 200)
+        let u = (local_ms % period).to_f32() / period.to_f32()
+        if clip.anim_combo >= 100u8 {
+            if find_custom_anim(custom, clip.anim_combo) is .Some(d) { return eval_custom_anim(d, u) }
+        }
+        return eval_animation_id(clip.anim_combo, u)
+    }
+    if clip.anim_in > 0u8 {
+        let in_ms = std.num.clamp<i64>(clip.anim_in_ms, 100, dur_ms)
+        if local_ms < in_ms {
+            let u = local_ms.to_f32() / in_ms.to_f32()
+            if clip.anim_in >= 100u8 {
+                if find_custom_anim(custom, clip.anim_in) is .Some(d) { return eval_custom_anim(d, u) }
+            }
+            return eval_animation_id(clip.anim_in, u)
+        }
+    }
+    if clip.anim_out > 0u8 {
+        let out_ms = std.num.clamp<i64>(clip.anim_out_ms, 100, dur_ms)
+        let rem_ms = dur_ms - local_ms
+        if rem_ms < out_ms {
+            let u = (out_ms - rem_ms).to_f32() / out_ms.to_f32()
+            if clip.anim_out >= 100u8 {
+                if find_custom_anim(custom, clip.anim_out) is .Some(d) { return eval_custom_anim(d, u) }
+            }
+            return eval_animation_id(clip.anim_out, u)
+        }
+    }
+    AnimSample.identity()
+}
+
+priv fn kw_has(hay: str, kw: str) -> bool {
+    let hb: [u8] = hay; let kb: [u8] = kw
+    if kb.is_empty() || hb.len() < kb.len() { return false }
+    let i: u64 = 0u64
+    while i + kb.len() <= hb.len() {
+        let ok = true
+        for j in 0..kb.len() {
+            let a = hb[i + j]; let b = kb[j]
+            let la = if a >= 65u8 && a <= 90u8 { a + 32u8 } else { a }
+            let lb = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+            if la != lb { ok = false; break }
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn trunc_utf8_cat(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes { return s.clone() }
+    s[0u64..s.floor_char_boundary(max_bytes)].clone()
+}
+
+/// Natural-language local AI synthesizer for new Animations (used by UI "Crear con IA" button!).
+pub fn synthesize_anim_from_prompt(prompt: str, name_in: str, group: AnimGroup, next_id: u8) -> CustomAnimDef {
+    let nm = if !name_in.is_empty() { name_in.clone() }
+             else if !prompt.is_empty() { trunc_utf8_cat(prompt, 22u64) }
+             else { "Animación IA #${next_id - 99u8}" }
+    let def = CustomAnimDef { id: next_id, name: nm, description: prompt.clone(), group, created_by: "IA local" }
+
+    let is_out = group is .Out
+    let is_combo = group is .Combo
+    if kw_has(prompt, "rebote") || kw_has(prompt, "bounce") { def.easing = "bounce" }
+    else if kw_has(prompt, "elast") || kw_has(prompt, "resorte") { def.easing = "elastic" }
+    else if kw_has(prompt, "spring") || kw_has(prompt, "suave") { def.easing = "spring" }
+    else if kw_has(prompt, "latido") || kw_has(prompt, "pulso") { def.easing = "pulse" }
+    else if kw_has(prompt, "stop") || kw_has(prompt, "paso") { def.easing = "step" }
+
+    if kw_has(prompt, "zoom") || kw_has(prompt, "acerc") || kw_has(prompt, "golpe") || kw_has(prompt, "impact") {
+        if is_out { def.scale_start = 1.0; def.scale_end = 1.85; def.opacity_end = 0.0 }
+        else if is_combo { def.scale_start = 1.0; def.scale_end = 1.24; def.easing = "pulse" }
+        else { def.scale_start = 1.75; def.scale_end = 1.0; def.opacity_start = 0.0; def.opacity_end = 1.0 }
+        def.blur = 0.45
+    }
+    if kw_has(prompt, "giro") || kw_has(prompt, "rot") || kw_has(prompt, "spin") || kw_has(prompt, "vuelta") {
+        if is_out { def.rot_end = 42.0 } else if is_combo { def.osc_freq = 1.5; def.osc_amp = 0.7 } else { def.rot_start = -38.0 }
+    }
+    if kw_has(prompt, "glitch") || kw_has(prompt, "rgb") || kw_has(prompt, "croma") || kw_has(prompt, "vhs") {
+        def.rgb_split = 0.90; def.osc_freq = 6.0; def.osc_amp = 0.45
+    }
+    if kw_has(prompt, "flash") || kw_has(prompt, "destello") || kw_has(prompt, "luz") {
+        def.flash_white = 0.85
+    }
+    if kw_has(prompt, "negro") || kw_has(prompt, "oscuro") {
+        def.flash_black = 0.80
+    }
+    if kw_has(prompt, "arriba") || kw_has(prompt, "sub") {
+        if is_out { def.dy_end = -0.85 } else { def.dy_start = 0.85; def.opacity_start = 0.0 }
+    } else if kw_has(prompt, "abajo") || kw_has(prompt, "cae") || kw_has(prompt, "caid") {
+        if is_out { def.dy_end = 0.85 } else { def.dy_start = -0.85; def.opacity_start = 0.0 }
+    } else if kw_has(prompt, "izq") {
+        if is_out { def.dx_end = -0.95 } else { def.dx_start = 0.95 }
+    } else if kw_has(prompt, "der") {
+        if is_out { def.dx_end = 0.95 } else { def.dx_start = -0.95 }
+    }
+    if kw_has(prompt, "cortina") || kw_has(prompt, "barrido") || kw_has(prompt, "abrir") {
+        def.wipe_mode = if kw_has(prompt, "vert") { 2u8 } else { 1u8 }
+    }
+    if kw_has(prompt, "temblor") || kw_has(prompt, "shake") || kw_has(prompt, "vibra") {
+        def.osc_freq = 8.0; def.osc_amp = 0.55; def.scale_start = 1.08; def.scale_end = 1.08
+    }
+    // Guarantee visible animation if user typed an abstract prompt
+    if (def.scale_start - def.scale_end).abs() < 0.01 && def.dx_start.abs() < 0.01 && def.dy_start.abs() < 0.01
+        && def.rot_start.abs() < 0.1 && def.flash_white < 0.05 && def.rgb_split < 0.05 && def.osc_freq < 0.1 {
+        if is_out { def.scale_end = 0.65; def.opacity_end = 0.0; def.blur = 0.4 }
+        else if is_combo { def.osc_freq = 2.0; def.osc_amp = 0.5; def.scale_start = 1.08; def.scale_end = 1.08 }
+        else { def.scale_start = 0.72; def.scale_end = 1.0; def.opacity_start = 0.0; def.opacity_end = 1.0; def.dy_start = 0.18 }
+    }
+    def
+}
+
+/// Natural-language local AI synthesizer for new Cut Transitions!
+pub fn synthesize_transition_from_prompt(prompt: str, name_in: str, next_id: u8) -> CustomTransDef {
+    let nm = if !name_in.is_empty() { name_in.clone() }
+             else if !prompt.is_empty() { trunc_utf8_cat(prompt, 22u64) }
+             else { "Transición IA #${next_id - 9u8}" }
+    let def = CustomTransDef { id: next_id, name: nm, description: prompt.clone(), created_by: "IA local" }
+
+    if kw_has(prompt, "glitch") || kw_has(prompt, "rgb") || kw_has(prompt, "vhs") || kw_has(prompt, "croma") {
+        def.mode = "glitch"; def.rgb_split = 0.85; def.default_ms = 420
+    } else if kw_has(prompt, "whip") || kw_has(prompt, "latigo") || kw_has(prompt, "barrido") || kw_has(prompt, "pan") {
+        def.mode = "whip_blur"; def.blur_amount = 0.85; def.default_ms = 380
+    } else if kw_has(prompt, "zoom") || kw_has(prompt, "golpe") || kw_has(prompt, "punch") || kw_has(prompt, "impact") {
+        def.mode = "zoom_punch"; def.zoom_amount = 0.65; def.blur_amount = 0.45; def.default_ms = 420
+    } else if kw_has(prompt, "giro") || kw_has(prompt, "spin") || kw_has(prompt, "rot") {
+        def.mode = "spin"; def.rot_deg = 45.0; def.zoom_amount = 0.35; def.default_ms = 500
+    } else if kw_has(prompt, "iris") || kw_has(prompt, "circul") || kw_has(prompt, "ojo") {
+        def.mode = "iris_circle"; def.softness = 0.10; def.default_ms = 650
+    } else if kw_has(prompt, "flash") || kw_has(prompt, "blanco") || kw_has(prompt, "luz") || kw_has(prompt, "destello") {
+        def.mode = "flash"; def.flash_peak = 0.95; def.dip_hex = 0xfaf7f0u32; def.default_ms = 400
+    } else if kw_has(prompt, "desliz") || kw_has(prompt, "slide") || kw_has(prompt, "empuje") {
+        def.mode = "slide"; def.angle_deg = if kw_has(prompt, "vert") || kw_has(prompt, "arriba") { 90.0 } else { 0.0 }; def.default_ms = 480
+    } else if kw_has(prompt, "diagonal") || kw_has(prompt, "cortina") || kw_has(prompt, "wipe") {
+        def.mode = "wipe"; def.angle_deg = if kw_has(prompt, "diag") { 45.0 } else { 0.0 }; def.softness = 0.12; def.default_ms = 560
+    } else if kw_has(prompt, "rojo") || kw_has(prompt, "carmesi") || kw_has(prompt, "sangre") {
+        def.mode = "dip_color"; def.dip_hex = 0xc9262eu32; def.default_ms = 520
+    } else {
+        def.mode = "whip_blur"; def.blur_amount = 0.65; def.zoom_amount = 0.25; def.default_ms = 450
+    }
+    def
+}
+
+/// Natural-language local AI synthesizer for new Artistic Styles / Shaders!
+pub fn synthesize_style_from_prompt(prompt: str, name_in: str, next_id: u8) -> CustomStyleDef {
+    let nm = if !name_in.is_empty() { name_in.clone() }
+             else if !prompt.is_empty() { trunc_utf8_cat(prompt, 22u64) }
+             else { "Estilo IA #${next_id - 19u8}" }
+    let def = CustomStyleDef { id: next_id, name: nm, description: prompt.clone(), created_by: "IA local" }
+
+    if kw_has(prompt, "vhs") || kw_has(prompt, "crt") || kw_has(prompt, "retro") || kw_has(prompt, "tv") {
+        def.scanlines = 0.65; def.chroma_shift = 0.55; def.grain = 0.35; def.vignette = 0.40; def.warmth = 0.15
+    } else if kw_has(prompt, "comic") || kw_has(prompt, "anime") || kw_has(prompt, "manga") || kw_has(prompt, "ilustr") {
+        def.posterize_levels = 5u8; def.edge_ink = 0.78; def.saturation = 1.28; def.contrast = 1.18
+    } else if kw_has(prompt, "cyber") || kw_has(prompt, "neon") || kw_has(prompt, "nocturn") || kw_has(prompt, "tokio") {
+        def.use_palette = true; def.palette_c0 = 0x090814u32; def.palette_c1 = 0x1d3f7au32; def.palette_c2 = 0xd42c6eu32; def.palette_c3 = 0x5be7e0u32
+        def.chroma_shift = 0.35; def.vignette = 0.45
+    } else if kw_has(prompt, "noir") || kw_has(prompt, "blanco y negro") || kw_has(prompt, "plata") || kw_has(prompt, "monocrom") {
+        def.saturation = 0.0; def.contrast = 1.38; def.grain = 0.32; def.vignette = 0.55
+    } else if kw_has(prompt, "desierto") || kw_has(prompt, "arena") || kw_has(prompt, "atardecer") || kw_has(prompt, "calid") || kw_has(prompt, "sepia") {
+        def.use_palette = true; def.palette_c0 = 0x160f0bu32; def.palette_c1 = 0x7c3a1fu32; def.palette_c2 = 0xd69b54u32; def.palette_c3 = 0xfaf2e1u32
+        def.warmth = 0.45; def.grain = 0.18
+    } else if kw_has(prompt, "pintura") || kw_has(prompt, "oleo") || kw_has(prompt, "acuarela") {
+        def.base_shader = 1u8; def.saturation = 1.22; def.warmth = 0.12
+    } else if kw_has(prompt, "term") || kw_has(prompt, "infrarroj") {
+        def.base_shader = 7u8
+    } else {
+        def.use_palette = true; def.palette_c0 = 0x0d1117u32; def.palette_c1 = 0x1e5157u32; def.palette_c2 = 0xc9a86eu32; def.palette_c3 = 0xf6f2e8u32
+        def.grain = 0.20; def.vignette = 0.25; def.contrast = 1.15
+    }
+    def
+}
+
+/// Natural-language local AI synthesizer for reusable Quick Effects!
+pub fn synthesize_effect_from_prompt(prompt: str, name_in: str, next_id: u8) -> CustomEffectDef {
+    let nm = if !name_in.is_empty() { name_in.clone() }
+             else if !prompt.is_empty() { trunc_utf8_cat(prompt, 22u64) }
+             else { "Efecto IA #${next_id - 9u8}" }
+    let def = CustomEffectDef { id: next_id, name: nm, description: prompt.clone(), created_by: "IA local" }
+    if kw_has(prompt, "sueno") || kw_has(prompt, "dream") || kw_has(prompt, "niebla") || kw_has(prompt, "suave") {
+        def.blur = 0.28; def.vignette = 0.35; def.exposure = 0.18; def.contrast = 0.92; def.temp = 12.0
+    } else if kw_has(prompt, "noir") || kw_has(prompt, "drama") || kw_has(prompt, "bn") {
+        def.mono = true; def.vignette = 0.65; def.contrast = 1.35
+    } else if kw_has(prompt, "frio") || kw_has(prompt, "mar") || kw_has(prompt, "azul") {
+        def.temp = -24.0; def.contrast = 1.14; def.saturation = 1.12; def.vignette = 0.30
+    } else if kw_has(prompt, "dorado") || kw_has(prompt, "sol") || kw_has(prompt, "calido") {
+        def.temp = 26.0; def.exposure = 0.15; def.saturation = 1.18; def.vignette = 0.22
+    } else {
+        def.vignette = 0.45; def.contrast = 1.18; def.saturation = 1.12
+    }
+    def
+}

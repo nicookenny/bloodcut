@@ -1,0 +1,106 @@
+/* BloodCut, tokens. Obsidian es el tema por defecto. */
+@font-face { font-family: "Anton"; src: url("../fonts/Anton-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("../fonts/Inter-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("../fonts/JetBrainsMono-Variable.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0a0a0a;
+  --surface: #18181a;
+  --raised: #242427;
+  --well: #35353a;
+  --line: rgba(243,241,236,.08);
+  --ink: #f3f1ec;
+  --ink-2: rgba(243,241,236,.74);
+  --ink-3: rgba(243,241,236,.54);
+  --crimson: #e12631;
+  --crimson-hover: #cb1c29;
+  --on-crimson: #ffffff;
+  --lane: #111112;
+  --clip: #303036;
+  --track-title: #4a3d22;
+  --track-title-ink: #f2dfb4;
+  --track-audio: #0f3d39;
+  --track-audio-ink: #6fd9ca;
+  --sand: #d1bc8c;
+  --signal: #ff7a42;
+  --node-on: #5fd48f;
+  --wheel-disc: #1f1f22;
+  --scope-ground: #0a0a0b;
+  --scope-red: #ff6b63;
+  --scope-green: #5fd47f;
+  --scope-blue: #6aa0ff;
+  --ring-selected: 0 0 0 2px #18181a, 0 0 0 4px #e12631;
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --ground: #dedbd3;
+  --surface: #fbfaf7;
+  --raised: #eeebe4;
+  --well: #d3cfc4;
+  --line: rgba(20,20,21,.1);
+  --ink: #141415;
+  --ink-2: rgba(20,20,21,.76);
+  --ink-3: rgba(20,20,21,.62);
+  --crimson: #d31b29;
+  --crimson-hover: #b81623;
+  --on-crimson: #ffffff;
+  --lane: #f1eee7;
+  --clip: #d8d4ca;
+  --track-title: #ecdcb2;
+  --track-title-ink: #4d3b12;
+  --track-audio: #c9e4df;
+  --track-audio-ink: #0a5e56;
+  --sand: #6d5626;
+  --signal: #b03a00;
+  --node-on: #0e703d;
+  --wheel-disc: #f1eee7;
+  --scope-ground: #0a0a0b;
+  --scope-red: #c9302a;
+  --scope-green: #0e703d;
+  --scope-blue: #245bb5;
+  --ring-selected: 0 0 0 2px #fbfaf7, 0 0 0 4px #d31b29;
+}
+:root {
+  --font-display: "Anton", Impact, sans-serif;
+  --font-sans: "Inter", -apple-system, "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-24: 24px;
+  --space-40: 40px;
+  --radius-hair: 2px;
+  --radius-media: 4px;
+  --radius-thumb: 5px;
+  --radius-control: 6px;
+  --radius-lane: 8px;
+  --radius-panel: 10px;
+  --radius-round: 999px;
+  --size-control-small: 26px;
+  --size-control: 32px;
+  --size-play: 40px;
+  --size-cta: 44px;
+  --size-bar: 48px;
+  --size-transport: 56px;
+  --opacity-disabled: .32;
+  --opacity-rest: .72;
+  --opacity-off: .35;
+}
+.type-display { font: 400 120px/0.95 var(--font-display); letter-spacing: 0.01em; text-transform: uppercase; }
+.type-display-small { font: 400 34px/1 var(--font-display); letter-spacing: 0.01em; text-transform: uppercase; }
+.type-figure { font: 600 30px/1.1 var(--font-sans); letter-spacing: -0.03em; }
+.type-heading { font: 600 15px/1.4 var(--font-sans); letter-spacing: -0.01em; }
+.type-workspace { font: 600 14px/1.4 var(--font-sans); letter-spacing: 0; }
+.type-body { font: 400 13px/1.4 var(--font-sans); letter-spacing: 0; }
+.type-body-strong { font: 500 13px/1.4 var(--font-sans); letter-spacing: 0; }
+.type-label { font: 500 12px/1.4 var(--font-sans); letter-spacing: 0; }
+.type-clip-name { font: 500 11px/1.4 var(--font-sans); letter-spacing: 0; }
+.type-timecode { font: 400 13px/1.4 var(--font-mono); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.type-data { font: 400 12px/1.4 var(--font-mono); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.type-ruler { font: 400 11px/1.4 var(--font-mono); letter-spacing: 0; font-variant-numeric: tabular-nums; }

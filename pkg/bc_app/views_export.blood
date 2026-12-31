@@ -1,0 +1,231 @@
+/// Dedicated 1:1 Full-Screen `Exportar` Screen matching `BloodCut completo/fuentes/app/Export.dc.html`!
+///   - Top bar (`left: 74.0` traffic-light safe inset): BloodCut symbol + `Exportar · <proyecto>` | `Volver a editar`
+///   - Left live aspect-ratio preview stage + 4 tabular metrics (`Resolución`, `Cuadros`, `Duración`, `Peso estimado`)
+///     + live progress state (`Exportando ...`, `%`, `ink` progress bar, `Cancelar`)
+///   - Right `416 pt` panel: 4 destination OptionCards (`YouTube`, `Reels y TikTok`, `Feed de Instagram`, `Master`),
+///     `Nombre`, `Carpeta`, `Resolución (1080p / 4K)`, `Códec (H.264 / H.265 / ProRes 422 HQ)`,
+///     `Audio (Normalizado −14 LUFS / Original / Sin audio)`,
+///     `Subtítulos (Sin subtítulos / Sobre la imagen / En un archivo aparte)`,
+///     bottom footer `Exportar borrador CapCut` + SINGLE crimson `Exportar` CTA!
+namespace bc_app
+
+pub fn draw_export_screen(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let win_w = std.f32.max(v.width(), 1020.0)
+    let win_h = std.f32.max(v.height(), 640.0)
+    let right_w: f32 = std.f32.clamp(win_w * 0.30, 380.0, 424.0)
+    let left_w = std.f32.max(win_w - 16.0 - right_w - 8.0, 360.0)
+    let (ew, eh) = s.export_preset.dimensions(s.export_4k)
+    let dur_s = std.f32.max(s.proj.duration().to_secs_f64().to_f32(), 1.0)
+    let mbps: f32 = match s.export_codec {
+        2u8 => if s.export_4k { 700.0 } else { 220.0 }   // ProRes 422 HQ
+        1u8 => if s.export_4k { 26.0 } else { 10.0 }     // H.265
+        _ => if s.export_4k { 42.0 } else { 16.0 }       // H.264
+    }
+    let est_mb = (mbps * dur_s) / 8.0
+    let target_asp = match s.export_preset {
+        .Reels9x16 => bc_timeline.AspectRatio.R9x16
+        .Instagram4x5 => bc_timeline.AspectRatio.R4x5
+        _ => bc_timeline.AspectRatio.R16x9
+    }
+    let (pv_w, pv_h) = fit_aspect_box(left_w - 64.0, win_h - 240.0, target_asp)
+
+    v.col("exp_scr_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        // Top Bar: macOS traffic-light safe inset (`left: 74.0`) + Title | `Volver a editar`
+        let bar_st = v.style(ui.Style { pad: ui.Insets { left: 74.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+        v.row("exp_top", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
+            v.row("et_l", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                draw_brand_symbol(mut v, "esym", 20.0, pal)
+                v.text("et_t", "Exportar · ${s.proj.name}", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+            }
+            bc_button_secondary(mut v, "exp_back", "Volver a editar", false, pal, .CloseExportSheet)
+        }
+
+        v.row("exp_body", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            // LEFT PANEL: Live Preview Stage + 4 Metrics + Export Progress Bar
+            let l_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.all(24.0), clip_children: true })
+            v.col("exp_left", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, align: .Center, style: l_st }) { mut v =>
+                v.row("el_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("vh", "Vista previa", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                    v.text("va", "${ew} × ${eh}", v.style(ui.Style { color: .Some(pal.ink3), font: font_data() }))
+                }
+
+                // Centered Aspect-Ratio Preview Stage
+                v.col("el_stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    let st_box = v.style(ui.Style { bg: .Some(pal.scope_ground), radius: 6.0, clip_children: true })
+                    v.stack("evp", ui.Box { w: .Fixed { pt: pv_w }, h: .Fixed { pt: pv_h }, style: st_box }) { mut v =>
+                        v.image("eimg", ui.Size { w: pv_w, h: pv_h }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_VIEWPORT }))
+                        if s.export_sub_mode == 1u8 && !s.proj.subtitles.is_empty() {
+                            let sp = v.style(ui.Style { pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 16.0 } })
+                            v.col("esub", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, style: sp }) { mut v =>
+                                let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.78)), radius: 4.0, pad: ui.Insets.xy(10.0, 4.0) })
+                                v.row("esp", ui.Box { w: .Hug, h: .Hug, style: pill }) { mut v =>
+                                    v.text("est", s.proj.subtitles[0].text, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: font_label() }))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Progress State OR 4 Metrics Strip (`Resolución / Cuadros / Duración / Peso estimado`)
+                v.col("el_foot", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+                    if s.exporting_now || s.export_progress > 0.0 {
+                        let p_card = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.all(14.0) })
+                        v.col("ep_box", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: p_card }) { mut v =>
+                            v.row("ep_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                let lbl = if s.export_progress >= 0.99 { "Exportación terminada" } else { "Exportando ${s.export_name}..." }
+                                v.text("l", lbl, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                                v.row("ep_r", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                                    v.text("pct", fmt_pct(s.export_progress * 100.0), v.style(ui.Style { color: .Some(pal.ink), font: font_data() }))
+                                    if s.exporting_now { bc_button_quiet(mut v, "ep_can", "Cancelar", false, pal, .CancelExportJob) }
+                                }
+                            }
+                            let bar_bg = v.style(ui.Style { bg: .Some(pal.well), radius: 2.0, clip_children: true })
+                            v.row("ep_bar", ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, style: bar_bg }) { mut v =>
+                                let fw = std.f32.clamp(s.export_progress, 0.0, 1.0) * std.f32.max(left_w - 76.0, 200.0)
+                                v.rect("ep_f", ui.Box { w: .Fixed { pt: fw }, h: .Fill, style: v.style(ui.Style { bg: .Some(pal.ink), radius: 2.0 }) })
+                            }
+                        }
+                    }
+
+                    // 4 Official Metrics
+                    v.row("exp_metrics", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                        draw_export_metric("Resolución", "${ew} × ${eh}", mut v, pal)
+                        draw_export_metric("Cuadros", s.proj.fps.label(), mut v, pal)
+                        draw_export_metric("Duración", fmt_short_tc(s.proj.duration(), s.proj.fps), mut v, pal)
+                        draw_export_metric("Peso estimado", "${fmt_dec1(est_mb, false)} MB", mut v, pal)
+                    }
+                }
+            }
+
+            // RIGHT PANEL (`416 pt`): 4 Destination Cards + Form + Footer Actions
+            let r_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.all(20.0), clip_children: true })
+            v.col("exp_right", ui.Box { w: .Fixed { pt: right_w }, h: .Fill, justify: .SpaceBetween, gap: 14.0, style: r_st }) { mut v =>
+                v.scroll("er_scroll", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+                    v.text("er_d", "Destino", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                    v.col("er_cards", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        v.row("ec_r1", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            draw_dest_card(s, .YouTube16x9, "YouTube", "16:9 · H.264", 24.0, 14.0, mut v, pal)
+                            draw_dest_card(s, .Reels9x16, "Reels y TikTok", "9:16 · H.264", 12.0, 20.0, mut v, pal)
+                        }
+                        v.row("ec_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            draw_dest_card(s, .Instagram4x5, "Feed de Instagram", "4:5 · H.264", 16.0, 20.0, mut v, pal)
+                            draw_dest_card(s, .ProResMaster, "Master", "16:9 · ProRes 422", 24.0, 14.0, mut v, pal)
+                        }
+                    }
+
+                    // Nombre
+                    v.col("er_nm", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.text("nl", "Nombre", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                        let fst = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0), font: font_body() })
+                        v.field("exp_nm_f", "Nombre del archivo", s.export_name, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: fst }, |move t| .SetExportName { name: move t })
+                    }
+
+                    // Carpeta
+                    v.row("er_dir", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                        v.text("dl", "Carpeta", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                        let d_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0) })
+                        v.row("dir_b", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween, style: d_st }) { mut v =>
+                            v.on_click(.PickExportFolder)
+                            let df = tail_utf8(s.export_folder, 22u64)
+                            v.text("dt", df, v.style(ui.Style { color: .Some(pal.ink), font: font_data() }))
+                            draw_bc_icon(mut v, "dc", .ChevronRight, 12.0, pal.ink3, false)
+                        }
+                    }
+
+                    // Resolución
+                    v.row("er_res", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.text("rl", "Resolución", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                        v.row("rb", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                            bc_button_quiet(mut v, "r1", "1080p", !s.export_4k, pal, .ToggleExport4k)
+                            bc_button_quiet(mut v, "r4", "4K UHD", s.export_4k, pal, .ToggleExport4k)
+                        }
+                    }
+
+                    // Códec (`H.264`, `H.265`, `ProRes 422 HQ`)
+                    v.col("er_cod", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.text("cl", "Códec", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                        v.row("cb", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                            bc_button_quiet(mut v, "c0", "H.264", s.export_codec == 0u8, pal, .SetExportCodec { codec: 0u8 })
+                            bc_button_quiet(mut v, "c1", "H.265", s.export_codec == 1u8, pal, .SetExportCodec { codec: 1u8 })
+                            bc_button_quiet(mut v, "c2", "ProRes 422 HQ", s.export_codec == 2u8, pal, .SetExportCodec { codec: 2u8 })
+                        }
+                    }
+
+                    // Audio (`Normalizado −14 LUFS`, `Original`, `Sin audio`)
+                    v.col("er_aud", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.text("al", "Audio", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                        v.row("ab", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                            bc_button_quiet(mut v, "a0", "−14 LUFS", s.export_audio_mode == 0u8, pal, .SetExportAudioMode { mode: 0u8 })
+                            bc_button_quiet(mut v, "a1", "Original", s.export_audio_mode == 1u8, pal, .SetExportAudioMode { mode: 1u8 })
+                            bc_button_quiet(mut v, "a2", "Sin audio", s.export_audio_mode == 2u8, pal, .SetExportAudioMode { mode: 2u8 })
+                        }
+                    }
+
+                    // Subtítulos (`Sin subtítulos`, `Sobre la imagen`, `En un archivo aparte`)
+                    v.col("er_sub", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.text("sl", "Subtítulos", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                        v.col("sb", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                            draw_sub_opt("s0", "Sin subtítulos", s.export_sub_mode == 0u8, mut v, pal, .SetExportSubMode { mode: 0u8 })
+                            draw_sub_opt("s1", "Sobre la imagen (quemados)", s.export_sub_mode == 1u8, mut v, pal, .SetExportSubMode { mode: 1u8 })
+                            draw_sub_opt("s2", "En un archivo aparte (.srt)", s.export_sub_mode == 2u8, mut v, pal, .SetExportSubMode { mode: 2u8 })
+                        }
+                    }
+
+                    if !s.notice_text.is_empty() {
+                        v.text("enot", s.notice_text, v.style(ui.Style { color: .Some(if s.notice_is_signal { pal.signal } else { pal.ink2 }), font: font_clip() }))
+                    }
+                }
+
+                // Bottom Footer: `Exportar borrador CapCut` + Crimson `Exportar`
+                v.row("er_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                    bc_button_secondary(mut v, "ef_cc", "Borrador CapCut", false, pal, .ExportCapCutDraft)
+                    bc_button_primary(mut v, "ef_go", "Exportar", pal, .RunExportVideo)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_export_metric(label: str, val: str, mut v: ui.View<Msg>, pal: Palette) {
+    let st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.xy(12.0, 10.0) })
+    v.col("em_${label}", ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: st }) { mut v =>
+        v.text("l", label, v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        v.text("v", val, v.style(ui.Style { color: .Some(pal.ink), font: font_data() }))
+    }
+}
+
+priv fn draw_dest_card(s: AppState, preset: bc_media.ExportPreset, title: str, sub: str, iw: f32, ih: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let sel = s.export_preset == preset
+    let st = v.style(ui.Style {
+        bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 8.0
+        border: if sel { .Some(pal.crimson) } else { .None }, border_w: if sel { 2.0 } else { 0.0 }
+        pad: ui.Insets.xy(10.0, 10.0)
+    })
+    v.row("dc_${title}", ui.Box { w: .Fill, h: .Fixed { pt: 56.0 }, align: .Center, gap: 10.0, style: st }) { mut v =>
+        v.on_click(.SetExportPreset { preset })
+        v.canvas("ic", ui.Size { w: 28.0, h: 24.0 }) { mut c, _ =>
+            let ox = (28.0 - iw) * 0.5; let oy = (24.0 - ih) * 0.5
+            let s_st = ui.canvas.StrokeStyle { width: 1.6, ink: if sel { pal.ink } else { pal.ink2 } }
+            c.line(ui.canvas.Pt.new(ox, oy), ui.canvas.Pt.new(ox + iw, oy), s_st)
+            c.line(ui.canvas.Pt.new(ox + iw, oy), ui.canvas.Pt.new(ox + iw, oy + ih), s_st)
+            c.line(ui.canvas.Pt.new(ox + iw, oy + ih), ui.canvas.Pt.new(ox, oy + ih), s_st)
+            c.line(ui.canvas.Pt.new(ox, oy + ih), ui.canvas.Pt.new(ox, oy), s_st)
+        }
+        v.col("txt", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", title, v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+            v.text("s", sub, v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        }
+    }
+}
+
+priv fn draw_sub_opt(key: str, label: str, sel: bool, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if sel { pal.well } else { pal.raised }), hover_bg: .Some(pal.well), radius: 6.0
+        border: if sel { .Some(pal.crimson) } else { .None }, border_w: if sel { 1.5 } else { 0.0 }
+        pad: ui.Insets.xy(10.0, 6.0)
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("t", label, v.style(ui.Style { color: .Some(if sel { pal.ink } else { pal.ink2 }), font: font_clip() }))
+    }
+}

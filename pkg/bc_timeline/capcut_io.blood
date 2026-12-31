@@ -1,0 +1,297 @@
+/// Project Serialization (`.bcut` JSON) AND CapCut `draft_content.json` Importer / Exporter.
+///
+/// Follows the reverse-engineered CapCut relational schema:
+///   - Time base strictly in microseconds (1_000_000 us/s)
+///   - Decoupled `materials` vault (`videos`, `audios`, `texts`)
+///   - `tracks` array with `segments` linking `material_id`, `target_timerange`, `source_timerange`.
+namespace bc_timeline
+
+/// Encodes a BloodCut `Project` to pretty-printed `.bcut` JSON.
+pub fn project_to_json(p: Project) -> str {
+    let raw = std.json.encode(p)
+    try { std.json.format_pretty(raw)? } catch { std.json.Bad { .. } => raw }
+}
+
+/// Decodes a BloodCut `.bcut` JSON string into a `Project`.
+pub fn project_from_json(text: str) -> Project fails { std.json.Bad } {
+    std.json.decode<Project>(text)?
+}
+
+// --- CapCut draft_content.json Schema Types (Reverse-Engineered) ---
+
+@derive(Eq, Show, std.Json)
+pub struct CapCutCanvas {
+    pub width: u64 = 1920u64
+    pub height: u64 = 1080u64
+    pub ratio: str = "16:9"
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CapCutTimeRange {
+    pub start: i64 = 0
+    pub duration: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CapCutVideoMat {
+    pub id: str = ""
+    pub material_name: str = ""
+    pub path: str = ""
+    pub duration: i64 = 0
+    pub width: u64 = 1920u64
+    pub height: u64 = 1080u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CapCutAudioMat {
+    pub id: str = ""
+    pub name: str = ""
+    pub path: str = ""
+    pub duration: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CapCutTextMat {
+    pub id: str = ""
+    pub content: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CapCutMaterials {
+    pub videos: Vec<CapCutVideoMat> = []
+    pub audios: Vec<CapCutAudioMat> = []
+    pub texts: Vec<CapCutTextMat> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CapCutSegment {
+    pub id: str = ""
+    pub material_id: str = ""
+    pub target_timerange: CapCutTimeRange = CapCutTimeRange {}
+    pub source_timerange: Option<CapCutTimeRange> = .None
+    pub speed: f32 = 1.0
+    pub volume: f32 = 1.0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CapCutTrack {
+    pub id: str = ""
+    pub r#type: str = "video"
+    pub segments: Vec<CapCutSegment> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CapCutDraft {
+    pub id: str = "bloodcut-export"
+    pub name: str = "BloodCut"
+    pub duration: i64 = 0
+    pub fps: f64 = 24.0
+    pub canvas_config: CapCutCanvas = CapCutCanvas {}
+    pub materials: CapCutMaterials = CapCutMaterials {}
+    pub tracks: Vec<CapCutTrack> = []
+}
+
+priv fn db_to_linear_vol(db: f32) -> f32 {
+    if db <= -59.5 { return 0.0 }
+    std.f64.pow(10.0, db.to_f64() / 20.0).to_f32()
+}
+
+/// Exports a BloodCut `Project` into a valid CapCut `draft_content.json` document (microseconds timebase).
+pub fn export_capcut_draft_json(p: Project) -> str {
+    let (cw, ch) = p.aspect.dims_1080()
+    let mats = CapCutMaterials {}
+    for i in 0..p.assets.len() {
+        let a = p.assets[i]
+        let mid = "mat_${a.id}"
+        if a.kind is .Audio {
+            mats.audios.push(CapCutAudioMat {
+                id: mid, name: a.name.clone(), path: a.path.clone(), duration: a.duration.to_us()
+            })
+        } else {
+            mats.videos.push(CapCutVideoMat {
+                id: mid, material_name: a.name.clone(), path: a.path.clone(),
+                duration: a.duration.to_us(), width: a.width, height: a.height
+            })
+        }
+    }
+
+    let tracks: Vec<CapCutTrack> = []
+    // Main V1 video track
+    let v1_segs: Vec<CapCutSegment> = []
+    for i in 0..p.tracks.main.clips.len() {
+        let c = p.tracks.main.clips[i]
+        v1_segs.push(CapCutSegment {
+            id: "seg_${c.id}"
+            material_id: "mat_${c.asset_id}"
+            target_timerange: CapCutTimeRange { start: c.range.start.to_us(), duration: c.range.duration.to_us() }
+            source_timerange: .Some(CapCutTimeRange { start: c.source_in.to_us(), duration: c.range.duration.to_us() })
+            speed: c.speed
+            volume: db_to_linear_vol(c.audio.volume_db)
+        })
+    }
+    tracks.push(CapCutTrack { id: "track_v1", r#type: "video", segments: move v1_segs })
+
+    // Title tracks
+    for ti in 0..p.tracks.titles.len() {
+        let segs: Vec<CapCutSegment> = []
+        for ci in 0..p.tracks.titles[ti].clips.len() {
+            let c = p.tracks.titles[ti].clips[ci]
+            let tid = "txt_${c.id}"
+            mats.texts.push(CapCutTextMat { id: tid.clone(), content: c.title.text.clone() })
+            segs.push(CapCutSegment {
+                id: "seg_${c.id}"
+                material_id: tid
+                target_timerange: CapCutTimeRange { start: c.range.start.to_us(), duration: c.range.duration.to_us() }
+                source_timerange: .Some(CapCutTimeRange { start: 0, duration: c.range.duration.to_us() })
+            })
+        }
+        tracks.push(CapCutTrack { id: "track_t_${ti}", r#type: "text", segments: move segs })
+    }
+
+    // Audio tracks
+    for ai in 0..p.tracks.audio.len() {
+        let segs: Vec<CapCutSegment> = []
+        for ci in 0..p.tracks.audio[ai].clips.len() {
+            let c = p.tracks.audio[ai].clips[ci]
+            segs.push(CapCutSegment {
+                id: "seg_${c.id}"
+                material_id: "mat_${c.asset_id}"
+                target_timerange: CapCutTimeRange { start: c.range.start.to_us(), duration: c.range.duration.to_us() }
+                source_timerange: .Some(CapCutTimeRange { start: c.source_in.to_us(), duration: c.range.duration.to_us() })
+                speed: c.speed
+                volume: db_to_linear_vol(c.audio.volume_db)
+            })
+        }
+        tracks.push(CapCutTrack { id: "track_a_${ai}", r#type: "audio", segments: move segs })
+    }
+
+    let draft = CapCutDraft {
+        id: "bloodcut-draft"
+        name: p.name.clone()
+        duration: p.duration().to_us()
+        fps: p.fps.to_f64()
+        canvas_config: CapCutCanvas { width: cw, height: ch, ratio: p.aspect.label() }
+        materials: move mats
+        tracks: move tracks
+    }
+    let raw = std.json.encode(draft)
+    try { std.json.format_pretty(raw)? } catch { std.json.Bad { .. } => raw }
+}
+
+priv fn extract_capcut_plain_text(raw: str) -> str {
+    let b: [u8] = raw
+    let needle: [u8] = "\"text\":\""
+    if b.len() < needle.len() + 2u64 { return raw.clone() }
+    let i: u64 = 0u64
+    while i + needle.len() <= b.len() {
+        let ok = true
+        for j in 0..needle.len() { if b[i + j] != needle[j] { ok = false; break } }
+        if ok {
+            let s = i + needle.len()
+            let e = s
+            while e < b.len() && b[e] != 34u8 { e += 1u64 }
+            if e > s { return raw[s..e].clone() }
+        }
+        i += 1u64
+    }
+    raw.clone()
+}
+
+/// Imports a CapCut `draft_content.json` / `draft_info.json` string directly into a BloodCut `Project`!
+pub fn import_capcut_draft_json(text: str) -> Project fails { std.json.Bad } {
+    let draft = std.json.decode<CapCutDraft>(text)?
+    let asp = if draft.canvas_config.ratio == "9:16" || (draft.canvas_config.height > draft.canvas_config.width && draft.canvas_config.height > 0u64) {
+        AspectRatio.R9x16
+    } else if draft.canvas_config.ratio == "1:1" {
+        AspectRatio.R1x1
+    } else if draft.canvas_config.ratio == "4:5" {
+        AspectRatio.R4x5
+    } else {
+        AspectRatio.R16x9
+    }
+    let p = Project {
+        name: if draft.name.is_empty() { "Importado de CapCut" } else { draft.name.clone() }
+        aspect: asp
+        fps: if (draft.fps - 30.0).abs() < 0.5 { bc_time.FrameRate.fps_30() }
+             else if (draft.fps - 60.0).abs() < 0.5 { bc_time.FrameRate.fps_60() }
+             else { bc_time.FrameRate.fps_24() }
+        timeline_grade: bc_color.ColorNodeGraph.default_pro()
+        tracks: SceneTracks { main: Track { id: 1u64, label: "V1" } }
+    }
+    let next_id: u64 = 1u64
+    let mat_ids: Map<str, u64> = Map.new()
+    let mat_names: Map<str, str> = Map.new()
+    let text_contents: Map<str, str> = Map.new()
+
+    for i in 0..draft.materials.texts.len() {
+        let tm = draft.materials.texts[i]
+        text_contents.insert(tm.id.clone(), extract_capcut_plain_text(tm.content))
+    }
+
+    for i in 0..draft.materials.videos.len() {
+        let v = draft.materials.videos[i]
+        let aid = next_id; next_id += 1u64
+        mat_ids.insert(v.id.clone(), aid)
+        let nm = if v.material_name.is_empty() { "Clip ${aid}" } else { v.material_name.clone() }
+        mat_names.insert(v.id.clone(), nm.clone())
+        p.assets.push(MediaAsset {
+            id: aid, name: nm, path: v.path.clone(), kind: .Video
+            width: if v.width > 0u64 { v.width } else { 1920u64 }
+            height: if v.height > 0u64 { v.height } else { 1080u64 }
+            duration: bc_time.Time.from_us(std.num.max<i64>(v.duration, 1_000_000)), fps: p.fps
+        })
+    }
+    for i in 0..draft.materials.audios.len() {
+        let a = draft.materials.audios[i]
+        let aid = next_id; next_id += 1u64
+        mat_ids.insert(a.id.clone(), aid)
+        let nm = if a.name.is_empty() { "Audio ${aid}" } else { a.name.clone() }
+        mat_names.insert(a.id.clone(), nm.clone())
+        p.assets.push(MediaAsset {
+            id: aid, name: nm, path: a.path.clone(), kind: .Audio
+            duration: bc_time.Time.from_us(std.num.max<i64>(a.duration, 1_000_000)), fps: p.fps, has_audio: true
+        })
+    }
+
+    let first_video_done = false
+    for ti in 0..draft.tracks.len() {
+        let tr = draft.tracks[ti]
+        let clips: Vec<Clip> = []
+        for si in 0..tr.segments.len() {
+            let s = tr.segments[si]
+            let cid = next_id; next_id += 1u64
+            let aid = mat_ids.lookup(s.material_id) ?? 0u64
+            let kind: ClipKind = if tr.r#type == "audio" { .Audio } else if tr.r#type == "text" { .Title } else { .Video }
+            let txt_body = text_contents.lookup(s.material_id) ?? ""
+            let nm = if !txt_body.is_empty() { txt_body.clone() } else { mat_names.lookup(s.material_id) ?? "Clip ${cid}" }
+            let src_start_us: i64 = if s.source_timerange is .Some(sr) { sr.start } else { 0 }
+            let dur_us = std.num.max<i64>(s.target_timerange.duration, 250_000)
+            clips.push(Clip {
+                id: cid, asset_id: aid, name: nm, kind
+                range: bc_time.TimeRange.new(bc_time.Time.from_us(s.target_timerange.start), bc_time.Time.from_us(dur_us))
+                source_in: bc_time.Time.from_us(src_start_us)
+                speed: if s.speed > 0.05 { s.speed } else { 1.0 }
+                title: if !txt_body.is_empty() { TitleParams { text: txt_body } } else { TitleParams {} }
+                grade: bc_color.ColorNodeGraph.default_pro()
+            })
+        }
+        if tr.r#type == "video" && !first_video_done {
+            p.tracks.main.clips = move clips
+            first_video_done = true
+        } else if tr.r#type == "video" {
+            let tid = next_id; next_id += 1u64
+            p.tracks.overlays.push(Track { id: tid, label: "V${p.tracks.overlays.len() + 2u64}", clips: move clips })
+        } else if tr.r#type == "text" {
+            let tid = next_id; next_id += 1u64
+            p.tracks.titles.push(Track { id: tid, label: "T${p.tracks.titles.len() + 1u64}", clips: move clips })
+        } else {
+            let tid = next_id; next_id += 1u64
+            p.tracks.audio.push(Track { id: tid, label: "A${p.tracks.audio.len() + 1u64}", clips: move clips })
+        }
+    }
+    p.next_id = next_id + 10u64
+    if !p.tracks.main.clips.is_empty() {
+        p.selected_clip_id = .Some(p.tracks.main.clips[0].id)
+    }
+    p
+}

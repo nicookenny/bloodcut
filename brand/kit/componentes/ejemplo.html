@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BloodCut, ejemplo</title>
+<link rel="stylesheet" href="../tokens/tokens.css">
+<link rel="stylesheet" href="bloodcut.css">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--ground);color:var(--ink)}.panel{width:min(420px,calc(100vw - 32px));box-sizing:border-box;display:grid;gap:18px;padding:18px;background:var(--surface);border-radius:var(--radius-panel)}</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="bloodcut.js"></script>
+<script>
+const { Logo, TextTabs, SliderRow, Button } = window.BloodCut, h = React.createElement;
+function Panel() {
+  const [tema, setTema] = React.useState("dark");
+  React.useEffect(() => { document.documentElement.dataset.theme = tema; }, [tema]);
+  return h("div", { className: "panel" },
+    h(Logo, { height: 28 }),
+    h(TextTabs, { label: "Tema", value: tema, onChange: setTema, options: [{ id: "dark", label: "Obsidian" }, { id: "light", label: "Drafting Stock" }] }),
+    h(SliderRow, { label: "Exposición", min: -2, max: 2, step: .02, defaultValue: .12, decimals: 2, unit: "EV" }),
+    h(SliderRow, { label: "Contraste", min: .5, max: 1.8, step: .01, origin: 1, defaultValue: 1.12, decimals: 2 }),
+    h(Button, { variant: "primary" }, "Exportar"));
+}
+ReactDOM.createRoot(document.getElementById("root")).render(h(Panel));
+</script>
+</body>
+</html>

@@ -1,0 +1,618 @@
+/// Typed Non-Linear Editing (NLE) Data Model combining OpenCut's compile-time typed `SceneTracks`,
+/// CapCut's fast primary storyline & media vault, and DaVinci Resolve's per-clip & timeline node graphs.
+namespace bc_timeline
+
+/// Standard export & canvas aspect ratios (matches BloodCut Brand Book OptionCards).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum AspectRatio {
+    R16x9
+    R9x16
+    R4x5
+    R1x1
+    R239x1
+}
+
+pub fn AspectRatio.label(a: AspectRatio) -> str {
+    match a {
+        .R16x9 => "16:9"
+        .R9x16 => "9:16"
+        .R4x5 => "4:5"
+        .R1x1 => "1:1"
+        .R239x1 => "2,39:1"
+    }
+}
+
+pub fn AspectRatio.dims_1080(a: AspectRatio) -> (u64, u64) {
+    match a {
+        .R16x9 => (1920u64, 1080u64)
+        .R9x16 => (1080u64, 1920u64)
+        .R4x5 => (1080u64, 1350u64)
+        .R1x1 => (1080u64, 1080u64)
+        .R239x1 => (1920u64, 804u64)
+    }
+}
+
+/// Source media asset classification.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum MediaKind {
+    Video
+    Audio
+    Image
+    Synthetic
+}
+
+/// Source media item inside the project Media Pool.
+@derive(Eq, Show, std.Json)
+pub struct MediaAsset {
+    pub id: u64 = 1u64
+    pub name: str = "Clip"
+    pub path: str = ""
+    pub kind: MediaKind = .Synthetic
+    pub width: u64 = 1920u64
+    pub height: u64 = 1080u64
+    pub duration: bc_time.Time = bc_time.Time { flicks: 3_528_000_000 } // 5s default
+    pub fps: bc_time.FrameRate = bc_time.FrameRate { num: 24u64, den: 1u64, drop_frame: false }
+    pub has_audio: bool = true
+    pub offline: bool = false
+    pub sample_rate: u64 = 48000u64
+    pub measured_lufs: f32 = -16.3
+    pub synthetic_scene: u32 = 0u32   // 0..6 built-in official cinema photos
+    pub is_proxy: bool = false        // Copia liviana generada
+    pub is_generated: bool = false    // Generada por IA local
+    pub is_sequence: bool = false     // Secuencia anidada
+    pub solid_hex: u32 = 0u32         // >0: Fondo liso RGB hex (1 = Barras SMPTE)
+}
+
+/// 2D spatial transform, crop, AI background segmentation, artistic style, mask, canvas & compositing properties.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Transform2D {
+    pub scale_pct: f32 = 100.0        // % (10..400) — X scale (and uniform scale)
+    pub scale_y_pct: f32 = 100.0      // % (10..400) — Y scale when uniform_scale is false
+    pub uniform_scale: bool = true
+    pub pos_x: f32 = 0.0              // px offset
+    pub pos_y: f32 = 0.0              // px offset
+    pub rotation_deg: f32 = 0.0       // degrees
+    pub flip_h: bool = false
+    pub flip_v: bool = false
+    pub opacity: f32 = 100.0          // % (0..100)
+    pub blend_mode: bc_color.BlendMode = .Normal
+    pub stabilize: bool = false
+    pub enhance_quality: bool = false
+    pub denoise: bool = false
+    pub motion_blur: bool = false
+    pub auto_reframe: bool = false
+    pub canvas_mode: u8 = 0u8         // 0=Negro, 1=Desenfoque, 2=Color oscuro
+    pub mask_shape: u8 = 0u8          // 0=Ninguna, 1=Horizontal, 2=Espejo, 3=Círculo, 4=Rectángulo
+    pub mask_scale: f32 = 0.65
+    pub mask_feather: f32 = 0.08
+    pub mask_invert: bool = false
+    // Crop rectangle (normalized [0, 1]) for `Recortar el cuadro`
+    pub crop_l: f32 = 0.0
+    pub crop_t: f32 = 0.0
+    pub crop_r: f32 = 1.0
+    pub crop_b: f32 = 1.0
+    // Person segmentation / Fondo (`0=Original, 1=Sin fondo, 2=Desenfocado, 3=Color liso`)
+    pub bg_mode: u8 = 0u8
+    pub bg_color: u32 = 0x0a0a0bu32
+    // Definición (`0=Original, 1=Subida a 4K, 2=Sin ruido`) & Pulso (`0=Como se filmó, 1=Estable, 2=Cámara fija`)
+    pub definition_mode: u8 = 0u8
+    pub stabilize_mode: u8 = 0u8
+    // 7 Artistic Styles (`0=Original, 1=Gouache, 2=Carbonilla, 3=Trama, 4=Serigrafía, 5=Cianotipo, 6=Super 8, 7=Térmica, 8..11=A tu manera 1..4`)
+    pub art_style: u8 = 0u8
+    pub art_intensity: f32 = 0.85
+    // 4 Quick Effects from `Efectos` library (`Viñeta`, `Desenfoque`, `Monocromo`)
+    pub fx_vignette: f32 = 0.0
+    pub fx_blur: f32 = 0.0
+    pub fx_mono: bool = false
+    // --- Full CapCut Pro AI & Clean-Room Effects Suite ---
+    // Chroma Key (Pantalla verde / Croma)
+    pub chroma_enabled: bool = false
+    pub chroma_hex: u32 = 0x00b140u32
+    pub chroma_strength: f32 = 0.42
+    pub chroma_spill: f32 = 0.55
+    // Temporal Deflicker (Eliminar parpadeos)
+    pub deflicker: bool = false
+    // Smart Relight (Adición de iluminación IA: 0=Off, 1=Cálida, 2=Fría, 3=Atardecer, 4=Estudio, 5=Neón)
+    pub relight_mode: u8 = 0u8
+    pub relight_intensity: f32 = 0.55
+    pub relight_x: f32 = 0.72
+    pub relight_y: f32 = 0.28
+    // Face Beauty / Retoque facial (Piel suave + brillo facial via Apple Vision)
+    pub beauty_smooth: f32 = 0.0
+    pub beauty_brighten: f32 = 0.0
+    // AI Region Removal / Inpainting (Eliminación de IA)
+    pub inpaint_enabled: bool = false
+    pub inpaint_x: f32 = 0.76
+    pub inpaint_y: f32 = 0.80
+    pub inpaint_w: f32 = 0.16
+    pub inpaint_h: f32 = 0.10
+    // Optical Flow (Flujo óptico) & Vision Subject/Camera Tracking (Seguimiento)
+    pub optical_flow: bool = false
+    pub track_subject: bool = false
+    // 24 Built-in CapCut-class Video Effects (`0=Ninguno, 1..24=Efectos de video`)
+    pub video_fx_id: u8 = 0u8
+    pub video_fx_intensity: f32 = 0.82
+}
+
+/// Audio track/clip DSP controls (matches BloodCut Brand Book page 19 + Audio.dc.html 4-band EQ).
+@derive(Copy, Eq, Show, std.Json)
+pub struct AudioParams {
+    pub volume_db: f32 = 0.0          // [-60, +12] dB
+    pub fade_in_ms: i64 = 0           // Aparición progresiva (ms)
+    pub fade_out_ms: i64 = 0          // Desaparición progresiva (ms)
+    pub pan: f32 = 0.0                // [-1, +1]
+    pub isolate_voice: f32 = 0.35     // [0, 1]
+    pub remove_echo: f32 = 0.20       // [0, 1]
+    pub de_ess: f32 = 0.30            // [0, 1]
+    pub leveler: f32 = 0.40           // [0, 1]
+    pub denoise: f32 = 0.0            // Reducir el ruido [0, 1]
+    pub voice_fx: u8 = 0u8            // 0=Normal, 1=Grave, 2=Aguda, 3=Eco, 4=Megáfono, 5=Lo-Fi
+    pub eq_low_db: f32 = 0.0          // 80 Hz (Graves)
+    pub eq_lowmid_db: f32 = 0.0       // 320 Hz (Medios graves)
+    pub eq_mid_db: f32 = 1.5          // 2.4 kHz (Medios agudos)
+    pub eq_high_db: f32 = 0.8         // 9 kHz (Agudos)
+    pub duck_music: bool = true       // Bajar con la voz
+    pub keep_pitch: bool = true       // Tono de voz al cambiar velocidad
+}
+
+/// On-screen title overlay properties (ANY installed macOS CoreText font + Anton / Inter / Mono, alignment, color, behind-person depth!).
+@derive(Eq, Show, std.Json)
+pub struct TitleParams {
+    pub text: str = "ROMPIENTE"
+    pub size_pt: f32 = 72.0
+    pub y_norm: f32 = 0.78
+    pub font_id: u8 = 0u8             // 0=Anton, 1=Inter, 2=JetBrains Mono (legacy fallback when font_family is empty)
+    pub font_family: str = ""         // ANY installed macOS system font family (e.g. "Futura", "Didot", "Helvetica Neue", "Avenir Next")
+    pub align: u8 = 1u8               // 0=Izquierda, 1=Centro, 2=Derecha
+    pub color_hex: u32 = 0xf3f1ecu32
+    pub behind_person: bool = false   // Lugar: Detrás de la persona
+    pub style_kind: u8 = 0u8          // 0=Título, 1=Subtítulo, 2=Crédito, 3=Tercio inferior
+}
+
+/// Keyframe interpolation curve mode.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Easing {
+    Linear
+    Hold
+    EaseIn
+    EaseOut
+    EaseInOut
+    CubicBezier { pub x1: f32, pub y1: f32, pub x2: f32, pub y2: f32 }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct Keyframe {
+    pub time: bc_time.Time = bc_time.Time { flicks: 0 }
+    pub value: f32 = 0.0
+    pub easing: Easing = .EaseInOut
+}
+
+priv fn cubic_bezier_y(t: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    // Solve x(u) = t with 8 iterations of binary search, then evaluate y(u)
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    let u: f32 = t
+    for _ in 0..10u64 {
+        u = 0.5 * (lo + hi)
+        let inv = 1.0 - u
+        let x = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+        if x < t { lo = u } else { hi = u }
+    }
+    let inv = 1.0 - u
+    3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
+}
+
+pub fn eval_easing(t_in: f32, e: Easing) -> f32 {
+    let t = std.f32.clamp(t_in, 0.0, 1.0)
+    match e {
+        .Linear => t
+        .Hold => if t >= 1.0 { 1.0 } else { 0.0 }
+        .EaseIn => t * t * t
+        .EaseOut => {
+            let u = 1.0 - t
+            1.0 - u * u * u
+        }
+        .EaseInOut => t * t * (3.0 - 2.0 * t)
+        .CubicBezier { x1, y1, x2, y2 } => cubic_bezier_y(t, x1, y1, x2, y2)
+    }
+}
+
+/// Evaluates a sorted list of keyframes at clip-local time `local_t`, falling back to `default_val`.
+pub fn eval_keyframes(kfs: [Keyframe], local_t: bc_time.Time, default_val: f32) -> f32 {
+    let n = kfs.len()
+    if n == 0u64 { return default_val }
+    if n == 1u64 || local_t.flicks <= kfs[0].time.flicks { return kfs[0].value }
+    if local_t.flicks >= kfs[n - 1u64].time.flicks { return kfs[n - 1u64].value }
+    let i: u64 = 0u64
+    while i + 1u64 < n {
+        let a = kfs[i]
+        let b = kfs[i + 1u64]
+        if local_t.flicks <= b.time.flicks {
+            let span = b.time.flicks - a.time.flicks
+            if span <= 0 { return a.value }
+            let t = (local_t.flicks - a.time.flicks).to_f32() / span.to_f32()
+            let et = eval_easing(t, a.easing)
+            return a.value + (b.value - a.value) * et
+        }
+        i += 1u64
+    }
+    kfs[n - 1u64].value
+}
+
+/// Timeline clip classification (drives strict visual encoding in BloodCut Brand Book).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ClipKind {
+    Video
+    Title
+    Audio
+    Adjustment
+    Sticker
+    Solid
+    Caption
+}
+
+/// One timeline clip/segment referencing a `MediaAsset` (or title/adjustment/sticker).
+@derive(Eq, Show, std.Json)
+pub struct Clip {
+    pub id: u64 = 1u64
+    pub asset_id: u64 = 0u64
+    pub name: str = "Clip"
+    pub kind: ClipKind = .Video
+    pub range: bc_time.TimeRange = bc_time.TimeRange {}
+    pub source_in: bc_time.Time = bc_time.Time { flicks: 0 }
+    pub speed: f32 = 1.0
+    pub transform: Transform2D = Transform2D {}
+    pub audio: AudioParams = AudioParams {}
+    pub title: TitleParams = TitleParams {}
+    pub grade: bc_color.ColorNodeGraph = bc_color.ColorNodeGraph {}
+    pub kf_scale: Vec<Keyframe> = []
+    pub kf_pos_x: Vec<Keyframe> = []
+    pub kf_pos_y: Vec<Keyframe> = []
+    pub kf_opacity: Vec<Keyframe> = []
+    pub transition_in: u8 = 0u8       // 0=Ninguna, 1=Disolución, 2=Corte a negro, 3=Barrido
+    pub transition_ms: i64 = 500
+    pub disabled: bool = false        // Desactivar el clip (V)
+    pub reversed: bool = false        // Invertir / Reversa
+    pub frozen_ms: i64 = -1           // >= 0 when frozen still frame at source timestamp
+    pub compound: bool = false        // Clip combinado (Opt+G)
+    pub protect_skin: bool = false    // Proteger el tono de la piel (CapCut Ajustar)
+    pub anim_in: u8 = 0u8             // 1..22 Entrada
+    pub anim_in_ms: i64 = 800
+    pub anim_out: u8 = 0u8            // 23..42 Salida
+    pub anim_out_ms: i64 = 800
+    pub anim_combo: u8 = 0u8          // 43..62 Combinado / En bucle
+    pub anim_combo_ms: i64 = 1500
+    pub speed_ramp_on: bool = false
+    pub ramp_p0: f32 = 1.0
+    pub ramp_p1: f32 = 1.0
+    pub ramp_p2: f32 = 1.0
+    pub ramp_p3: f32 = 1.0
+    pub sticker_id: u8 = 0u8          // 0..11 vector stickers on track S1
+    pub sticker_color: u32 = 0xf3f1ecu32
+}
+
+/// Time-aligned subtitle cue shown live in Edición & Audio workspaces (and track ST).
+@derive(Eq, Show, std.Json)
+pub struct SubtitleCue {
+    pub id: u64 = 1u64
+    pub start_ms: i64 = 0
+    pub end_ms: i64 = 3000
+    pub text: str = ""
+}
+
+/// Word or silence token for text-based editing ("Cortar por texto" in Subtítulos -> Transcripción).
+@derive(Eq, Show, std.Json)
+pub struct TranscriptToken {
+    pub id: u64 = 1u64
+    pub start_ms: i64 = 0
+    pub end_ms: i64 = 400
+    pub text: str = ""
+    pub is_silence: bool = false
+    pub struck: bool = false
+}
+
+pub fn Clip.effective_scale(c: Clip, timeline_t: bc_time.Time) -> f32 {
+    let local = timeline_t.sub(c.range.start)
+    eval_keyframes(c.kf_scale.view_of(), local, c.transform.scale_pct)
+}
+
+pub fn Clip.effective_pos_x(c: Clip, timeline_t: bc_time.Time) -> f32 {
+    let local = timeline_t.sub(c.range.start)
+    eval_keyframes(c.kf_pos_x.view_of(), local, c.transform.pos_x)
+}
+
+pub fn Clip.effective_pos_y(c: Clip, timeline_t: bc_time.Time) -> f32 {
+    let local = timeline_t.sub(c.range.start)
+    eval_keyframes(c.kf_pos_y.view_of(), local, c.transform.pos_y)
+}
+
+pub fn Clip.effective_opacity(c: Clip, timeline_t: bc_time.Time) -> f32 {
+    let local = timeline_t.sub(c.range.start)
+    eval_keyframes(c.kf_opacity.view_of(), local, c.transform.opacity)
+}
+
+/// Evaluates effective playback speed at normalized clip progress `u` in `[0, 1]` (supports 4-point Rampa!).
+pub fn Clip.effective_speed_at(c: Clip, u_in: f32) -> f32 {
+    if !c.speed_ramp_on { return c.speed }
+    let u = std.f32.clamp(u_in, 0.0, 1.0) * 3.0
+    let pts: [f32; 4] = [c.ramp_p0, c.ramp_p1, c.ramp_p2, c.ramp_p3]
+    let i0 = std.num.min<u64>(u.to_u64(), 2u64)
+    let frac = u - i0.to_f32()
+    let s0 = pts[i0]
+    let s1 = pts[i0 + 1u64]
+    let smooth = frac * frac * (3.0 - 2.0 * frac)
+    std.f32.clamp(s0 + (s1 - s0) * smooth, 0.15, 4.0)
+}
+
+/// One horizontal lane of non-overlapping clips.
+@derive(Eq, Show, std.Json)
+pub struct Track {
+    pub id: u64 = 1u64
+    pub label: str = "V1"
+    pub muted: bool = false
+    pub solo: bool = false
+    pub hidden: bool = false
+    pub locked: bool = false
+    pub gain_db: f32 = 0.0
+    pub clips: Vec<Clip> = []
+}
+
+/// OpenCut-inspired type-enforced track stack: invalid track mixing is unrepresentable!
+@derive(Eq, Show, std.Json)
+pub struct SceneTracks {
+    pub titles: Vec<Track> = []       // T1..Tn (amber #4A3D22)
+    pub stickers: Vec<Track> = []     // S1..Sn (vector stickers)
+    pub overlays: Vec<Track> = []     // V2..Vn (video overlays & adjustment layers)
+    pub main: Track = Track {}        // V1 (singleton primary storyline)
+    pub audio: Vec<Track> = []        // A1..A4 (teal #0F3D39, A4 = recorded voiceover)
+}
+
+/// Timeline marker or beat-pulse indicator (rendered in BloodCut Sand `#D1BC8C`).
+@derive(Eq, Show, std.Json)
+pub struct Marker {
+    pub time: bc_time.Time = bc_time.Time { flicks: 0 }
+    pub label: str = ""
+    pub is_beat: bool = false
+}
+
+/// Complete non-destructive BloodCut NLE Project.
+@derive(Eq, Show, std.Json)
+pub struct Project {
+    pub name: str = "Rompiente, corte 03"
+    pub fps: bc_time.FrameRate = bc_time.FrameRate { num: 24u64, den: 1u64, drop_frame: false }
+    pub aspect: AspectRatio = .R16x9
+    pub playhead: bc_time.Time = bc_time.Time { flicks: 0 }
+    pub in_point: Option<bc_time.Time> = .None
+    pub out_point: Option<bc_time.Time> = .None
+    pub snap_enabled: bool = true
+    pub ripple_enabled: bool = true
+    pub linked_av: bool = true
+    pub target_lufs: f32 = -14.0
+    pub master_gain_db: f32 = 0.0
+    pub eq_preset: u8 = 2u8           // 0=A mano, 1=Plano, 2=Voz clara, 3=Cálido, 4=Más aire, 5=Teléfono
+    pub is_4k: bool = false
+    pub dwg_managed: bool = false
+    pub selected_clip_id: Option<u64> = .None
+    pub assets: Vec<MediaAsset> = []
+    pub tracks: SceneTracks = SceneTracks {}
+    pub subtitles: Vec<SubtitleCue> = []
+    pub transcript: Vec<TranscriptToken> = []
+    pub timeline_grade: bc_color.ColorNodeGraph = bc_color.ColorNodeGraph {}
+    pub markers: Vec<Marker> = []
+    pub cover_frame_ms: i64 = -1      // Portada flag in Sand
+    pub show_beats: bool = false      // Marcar los pulsos on Marea baja
+    pub beat_times_ms: Vec<i64> = []
+    pub show_guides: bool = false     // Guías del cuadro
+    pub keyframes_expanded: bool = false
+    pub subtitle_lang: str = "es"
+    pub captions_visible: bool = false
+    pub next_id: u64 = 100u64
+}
+
+priv fn track_end_time(tr: Track) -> bc_time.Time {
+    let e = bc_time.Time.zero()
+    for i in 0..tr.clips.len() {
+        let ce = tr.clips[i].range.end()
+        if ce.flicks > e.flicks { e = ce }
+    }
+    e
+}
+
+pub fn Project.duration(p: Project) -> bc_time.Time {
+    let end = track_end_time(p.tracks.main)
+    for i in 0..p.tracks.titles.len() {
+        let et = track_end_time(p.tracks.titles[i])
+        if et.flicks > end.flicks { end = et }
+    }
+    for i in 0..p.tracks.stickers.len() {
+        let es = track_end_time(p.tracks.stickers[i])
+        if es.flicks > end.flicks { end = es }
+    }
+    for i in 0..p.tracks.overlays.len() {
+        let eo = track_end_time(p.tracks.overlays[i])
+        if eo.flicks > end.flicks { end = eo }
+    }
+    for i in 0..p.tracks.audio.len() {
+        let ea = track_end_time(p.tracks.audio[i])
+        if ea.flicks > end.flicks { end = ea }
+    }
+    end
+}
+
+/// Default realistic word-level transcript + silence pauses for "Voz de Mora" (8.4s..16.2s)
+/// enabling instant "Cortar por texto" on the demo project (real Whisper replaces this on real audio!).
+pub fn default_rompiente_transcript() -> Vec<TranscriptToken> {
+    [
+        TranscriptToken { id: 1u64, start_ms: 8400, end_ms: 8780, text: "Bajo" }
+        TranscriptToken { id: 2u64, start_ms: 8780, end_ms: 9120, text: "antes" }
+        TranscriptToken { id: 3u64, start_ms: 9120, end_ms: 9320, text: "de" }
+        TranscriptToken { id: 4u64, start_ms: 9320, end_ms: 9540, text: "que" }
+        TranscriptToken { id: 5u64, start_ms: 9540, end_ms: 9880, text: "salga" }
+        TranscriptToken { id: 6u64, start_ms: 9880, end_ms: 10080, text: "el" }
+        TranscriptToken { id: 7u64, start_ms: 10080, end_ms: 10520, text: "sol." }
+        TranscriptToken { id: 8u64, start_ms: 10520, end_ms: 11380, text: "0,9 s", is_silence: true }
+        TranscriptToken { id: 9u64, start_ms: 11380, end_ms: 11640, text: "El" }
+        TranscriptToken { id: 10u64, start_ms: 11640, end_ms: 12000, text: "agua" }
+        TranscriptToken { id: 11u64, start_ms: 12000, end_ms: 12400, text: "fría" }
+        TranscriptToken { id: 12u64, start_ms: 12400, end_ms: 13200, text: "0,8 s", is_silence: true }
+        TranscriptToken { id: 13u64, start_ms: 13200, end_ms: 13720, text: "ordena" }
+        TranscriptToken { id: 14u64, start_ms: 13720, end_ms: 14120, text: "todo" }
+        TranscriptToken { id: 15u64, start_ms: 14120, end_ms: 14380, text: "en" }
+        TranscriptToken { id: 16u64, start_ms: 14380, end_ms: 14820, text: "cinco" }
+        TranscriptToken { id: 17u64, start_ms: 14820, end_ms: 15440, text: "minutos." }
+        TranscriptToken { id: 18u64, start_ms: 15440, end_ms: 16200, text: "0,8 s", is_silence: true }
+    ]
+}
+
+/// Builds the signature BloodCut demo timeline ("Rompiente, corte 03") directly from the Brand Book!
+pub fn Project.rompiente_demo() -> Project {
+    let fps = bc_time.FrameRate.fps_24()
+    let assets: Vec<MediaAsset> = [
+        MediaAsset { id: 1u64, name: "Tubo lento", kind: .Synthetic, duration: bc_time.Time.from_ms(8000), fps, synthetic_scene: 0u32, measured_lufs: -15.4 }
+        MediaAsset { id: 2u64, name: "Dron, orilla", kind: .Synthetic, duration: bc_time.Time.from_ms(7000), fps, synthetic_scene: 1u32, measured_lufs: -18.2 }
+        MediaAsset { id: 3u64, name: "Entrevista Mora", kind: .Synthetic, duration: bc_time.Time.from_ms(16000), fps, synthetic_scene: 2u32, measured_lufs: -16.3 }
+        MediaAsset { id: 4u64, name: "Bajada larga", kind: .Synthetic, duration: bc_time.Time.from_ms(6000), fps, synthetic_scene: 3u32, measured_lufs: -17.5 }
+        MediaAsset { id: 5u64, name: "Primera luz", kind: .Synthetic, duration: bc_time.Time.from_ms(10000), fps, synthetic_scene: 4u32, measured_lufs: -19.1 }
+        MediaAsset { id: 6u64, name: "Bajada a la playa", kind: .Synthetic, duration: bc_time.Time.from_ms(5000), fps, synthetic_scene: 5u32, measured_lufs: -18.0 }
+        MediaAsset { id: 7u64, name: "Voz de Mora", kind: .Audio, duration: bc_time.Time.from_ms(7800), fps, has_audio: true, measured_lufs: -16.3 }
+        MediaAsset { id: 8u64, name: "Marea baja", kind: .Audio, duration: bc_time.Time.from_ms(19600), fps, has_audio: true, measured_lufs: -21.0 }
+        MediaAsset { id: 9u64, name: "Olas", kind: .Audio, duration: bc_time.Time.from_ms(19600), fps, has_audio: true, measured_lufs: -24.5 }
+    ]
+
+    let main_clips: Vec<Clip> = [
+        Clip {
+            id: 11u64, asset_id: 2u64, name: "Dron, orilla", kind: .Video
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(0), bc_time.Time.from_ms(3700))
+            grade: bc_color.preset_fuji_3513()
+        }
+        Clip {
+            id: 12u64, asset_id: 1u64, name: "Tubo lento", kind: .Video
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(3700), bc_time.Time.from_ms(5300))
+            transform: Transform2D { scale_pct: 111.0, opacity: 100.0 }
+            grade: bc_color.preset_kodak_2383()
+        }
+        Clip {
+            id: 13u64, asset_id: 3u64, name: "Entrevista Mora", kind: .Video
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(9000), bc_time.Time.from_ms(4000))
+            grade: bc_color.ColorNodeGraph.default_pro()
+            transition_in: 1u8
+            transition_ms: 500
+        }
+        Clip {
+            id: 14u64, asset_id: 4u64, name: "Bajada larga", kind: .Video
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(13000), bc_time.Time.from_ms(3500))
+            grade: bc_color.preset_kodak_2383()
+        }
+        Clip {
+            id: 15u64, asset_id: 5u64, name: "Primera luz", kind: .Video
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(16500), bc_time.Time.from_ms(3200))
+            grade: bc_color.preset_kodak_2383()
+        }
+    ]
+
+    let title_clips: Vec<Clip> = [
+        Clip {
+            id: 21u64, asset_id: 0u64, name: "ROMPIENTE", kind: .Title
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(3900), bc_time.Time.from_ms(3800))
+            title: TitleParams { text: "ROMPIENTE", size_pt: 72.0, y_norm: 0.78 }
+            grade: bc_color.ColorNodeGraph.default_pro()
+        }
+    ]
+
+    let v2_clips: Vec<Clip> = [
+        Clip {
+            id: 22u64, asset_id: 6u64, name: "Bajada a la playa", kind: .Video
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(10500), bc_time.Time.from_ms(1800))
+            grade: bc_color.preset_bleach_bypass()
+        }
+    ]
+
+    let a1_clips: Vec<Clip> = [
+        Clip {
+            id: 31u64, asset_id: 7u64, name: "Voz de Mora", kind: .Audio
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(8400), bc_time.Time.from_ms(7800))
+            audio: AudioParams { volume_db: 1.0, isolate_voice: 0.35, remove_echo: 0.20, de_ess: 0.30, leveler: 0.40 }
+            grade: bc_color.ColorNodeGraph.default_pro()
+        }
+    ]
+    let a2_clips: Vec<Clip> = [
+        Clip {
+            id: 32u64, asset_id: 8u64, name: "Marea baja", kind: .Audio
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(0), bc_time.Time.from_ms(19600))
+            audio: AudioParams { volume_db: -6.0 }
+            grade: bc_color.ColorNodeGraph.default_pro()
+        }
+    ]
+    let a3_clips: Vec<Clip> = [
+        Clip {
+            id: 33u64, asset_id: 9u64, name: "Olas", kind: .Audio
+            range: bc_time.TimeRange.new(bc_time.Time.from_ms(0), bc_time.Time.from_ms(19600))
+            audio: AudioParams { volume_db: -10.0 }
+            grade: bc_color.ColorNodeGraph.default_pro()
+        }
+    ]
+
+    Project {
+        name: "Rompiente, corte 03"
+        fps
+        aspect: .R16x9
+        playhead: bc_time.Time.from_ms(5917) // 00:05:22 @ 24fps (matches Brand Book!)
+        selected_clip_id: .Some(12u64)       // "Tubo lento" selected
+        assets: move assets
+        tracks: SceneTracks {
+            titles: [Track { id: 1u64, label: "T1", clips: move title_clips }]
+            overlays: [Track { id: 2u64, label: "V2", clips: move v2_clips }]
+            main: Track { id: 3u64, label: "V1", clips: move main_clips }
+            audio: [
+                Track { id: 4u64, label: "A1", gain_db: 1.0, clips: move a1_clips }
+                Track { id: 5u64, label: "A2", gain_db: -6.0, clips: move a2_clips }
+                Track { id: 6u64, label: "A3", gain_db: -10.0, clips: move a3_clips }
+            ]
+        }
+        timeline_grade: bc_color.ColorNodeGraph.default_pro()
+        subtitles: [
+            SubtitleCue { id: 1u64, start_ms: 8400, end_ms: 11300, text: "Bajo antes de que salga el sol." }
+            SubtitleCue { id: 2u64, start_ms: 11380, end_ms: 15500, text: "El agua fría ordena todo en cinco minutos." }
+        ]
+        transcript: default_rompiente_transcript()
+        markers: [
+            Marker { time: bc_time.Time.from_ms(3700), label: "Entrada ola", is_beat: true }
+            Marker { time: bc_time.Time.from_ms(9000), label: "Entrevista", is_beat: false }
+        ]
+        next_id: 100u64
+    }
+}
+
+/// Creates a brand-new empty BloodCut project (for the Proyectos / Inicio Hub).
+pub fn Project.new_empty(
+    name: str,
+    aspect: AspectRatio,
+    fps: bc_time.FrameRate,
+    is_4k: bool,
+    dwg_managed: bool,
+) -> Project {
+    Project {
+        name: name.clone()
+        fps
+        aspect
+        is_4k
+        dwg_managed
+        playhead: bc_time.Time.zero()
+        selected_clip_id: .None
+        assets: []
+        tracks: SceneTracks {
+            titles: [Track { id: 1u64, label: "T1", clips: [] }]
+            overlays: [Track { id: 2u64, label: "V2", clips: [] }]
+            main: Track { id: 3u64, label: "V1", clips: [] }
+            audio: [
+                Track { id: 4u64, label: "A1", gain_db: 0.0, clips: [] }
+                Track { id: 5u64, label: "A2", gain_db: -6.0, clips: [] }
+                Track { id: 6u64, label: "A3", gain_db: -10.0, clips: [] }
+            ]
+        }
+        subtitles: []
+        timeline_grade: bc_color.ColorNodeGraph.default_pro()
+        markers: []
+        next_id: 100u64
+    }
+}

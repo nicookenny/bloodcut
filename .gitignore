@@ -1,0 +1,29 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Compiled binaries & build artifacts
+/bc_app
+/bloodcut
+/dist/
+/target/
+*.o
+*.a
+*.dylib
+*.app/
+*.zip
+*.dmg
+*.raw
+
+# Heavy reference exports (keep lightweight showcase assets in docs/images/ and brand/kit/logos/)
+/brand/completo/
+/brand/screenshots/
+/brand/kit/BloodCut brand book.pdf
+
+# Runtime caches & temporary files
+*.tmp
+*.lock
+*.log
+.blood/

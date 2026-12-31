@@ -1,0 +1,64 @@
+namespace bc_time
+
+test "exact flicks divisibility across all video and audio rates" {
+    // Video rates
+    assert FrameRate.fps_24().flicks_per_frame() == 29_400_000
+    assert FrameRate.fps_25().flicks_per_frame() == 28_224_000
+    assert FrameRate.fps_30().flicks_per_frame() == 23_520_000
+    assert FrameRate.fps_50().flicks_per_frame() == 14_112_000
+    assert FrameRate.fps_60().flicks_per_frame() == 11_760_000
+    assert FrameRate.fps_120().flicks_per_frame() == 5_880_000
+    // NTSC rates (exact integer flicks!)
+    assert FrameRate.fps_23_976().flicks_per_frame() == 29_429_400
+    assert FrameRate.fps_29_97().flicks_per_frame() == 23_543_520
+    assert FrameRate.fps_59_94().flicks_per_frame() == 11_771_760
+    // Exact 1001-frame invariant: 24000 frames at 23.976 fps == 1001 seconds exactly!
+    let t_23976 = Time.from_frames(24000, FrameRate.fps_23_976())
+    assert t_23976.flicks == 1001 * FLICKS_PER_SEC
+    // Exact audio sample rates
+    assert Time.from_samples(44100, 44100u64).flicks == FLICKS_PER_SEC
+    assert Time.from_samples(48000, 48000u64).flicks == FLICKS_PER_SEC
+    assert Time.from_samples(96000, 96000u64).flicks == FLICKS_PER_SEC
+    assert Time.from_samples(192000, 192000u64).flicks == FLICKS_PER_SEC
+}
+
+test "smpte non-drop and drop-frame formatting" {
+    let fps30 = FrameRate.fps_30()
+    assert format_smpte(Time.from_frames(0, fps30), fps30) == "00:00:00:00"
+    assert format_smpte(Time.from_frames(30, fps30), fps30) == "00:00:01:00"
+    assert format_smpte(Time.from_frames(30 * 60 + 15, fps30), fps30) == "00:01:00:15"
+    // 29.97 Drop-Frame skips 00:01:00;00 and 00:01:00;01, landing on 00:01:00;02 at frame 1800
+    let df = FrameRate.fps_29_97()
+    assert format_smpte(Time.from_frames(1799, df), df) == "00:00:59;29"
+    assert format_smpte(Time.from_frames(1800, df), df) == "00:01:00;02"
+    // 10-minute mark does NOT drop frames (17982 frames -> 00:10:00;00)
+    assert format_smpte(Time.from_frames(17982, df), df) == "00:10:00;00"
+}
+
+test "capcut microsecond round-trip and time range overlap" {
+    let us = 15_000_000 // 15s
+    let t = Time.from_us(us)
+    assert t.flicks == 15 * FLICKS_PER_SEC
+    assert t.to_us() == us
+
+    let r1 = TimeRange.new(Time.from_ms(1000), Time.from_ms(2000))
+    let r2 = TimeRange.new(Time.from_ms(2500), Time.from_ms(2000))
+    let r3 = TimeRange.new(Time.from_ms(3000), Time.from_ms(1000))
+    assert r1.overlaps(r2)
+    assert !r1.overlaps(r3)
+    if r1.intersection(r2) is .Some(inter) {
+        assert inter.start.to_ms() == 2500
+        assert inter.duration.to_ms() == 500
+    } else {
+        assert false
+    }
+}
+
+test "frame round-trip property" {
+    verify.property(seed: 101, trials: 300) { mut t =>
+        let f = t.uint_span(0u64, 500_000u64).to_i64()
+        let fps = FrameRate.fps_23_976()
+        let tm = Time.from_frames(f, fps)
+        tm.to_frame(fps) == f && tm.snap_to_frame(fps).flicks == tm.flicks
+    }
+}

@@ -1,0 +1,426 @@
+/// Exact BloodCut Design System Tokens & Reusable Primitives from `BloodCut brand book.pdf`,
+/// `Guia de uso.md`, `tokens.css`, and `bloodcut.css`.
+///
+/// Enforces the 4 foundational BloodCut laws:
+///   1. La imagen manda (viewport sized first, panels wrap around it).
+///   2. En toda la pantalla hay cuatro rojos (Brand symbol, Exportar, Selection, Playhead — never text!).
+///   3. El aire separa (8 pt of `ground` between `surface` panels; no divider lines or shadows).
+///   4. Voz rioplatense, coma decimal, signo menos real `−`, espacio antes de unidad.
+namespace bc_app
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ThemeMode {
+    Obsidian
+    DraftingStock
+}
+
+@derive(Copy)
+pub struct Palette {
+    pub dark: bool
+    pub ground: ui.Color
+    pub surface: ui.Color
+    pub raised: ui.Color
+    pub well: ui.Color
+    pub line: ui.Color
+    pub ink: ui.Color
+    pub ink2: ui.Color
+    pub ink3: ui.Color
+    pub crimson: ui.Color
+    pub crimson_hover: ui.Color
+    pub on_crimson: ui.Color
+    pub lane: ui.Color
+    pub clip: ui.Color
+    pub track_title: ui.Color
+    pub track_title_ink: ui.Color
+    pub track_audio: ui.Color
+    pub track_audio_ink: ui.Color
+    pub sand: ui.Color
+    pub signal: ui.Color
+    pub node_on: ui.Color
+    pub wheel_disc: ui.Color
+    pub scope_ground: ui.Color
+    pub scope_red: ui.Color
+    pub scope_green: ui.Color
+    pub scope_blue: ui.Color
+}
+
+pub fn palette(mode: ThemeMode) -> Palette {
+    match mode {
+        .Obsidian => {
+            let ink = ui.Color.from_rgb(0xf3f1ecu32, 1.0)
+            Palette {
+                dark: true
+                ground: ui.Color.from_rgb(0x0a0a0au32, 1.0)
+                surface: ui.Color.from_rgb(0x18181au32, 1.0)
+                raised: ui.Color.from_rgb(0x242427u32, 1.0)
+                well: ui.Color.from_rgb(0x35353au32, 1.0)
+                line: ink.with_alpha(0.08)
+                ink
+                ink2: ink.with_alpha(0.74)
+                ink3: ink.with_alpha(0.54)
+                crimson: ui.Color.from_rgb(0xe12631u32, 1.0)
+                crimson_hover: ui.Color.from_rgb(0xcb1c29u32, 1.0)
+                on_crimson: ui.Color.from_rgb(0xffffffu32, 1.0)
+                lane: ui.Color.from_rgb(0x111112u32, 1.0)
+                clip: ui.Color.from_rgb(0x303036u32, 1.0)
+                track_title: ui.Color.from_rgb(0x4a3d22u32, 1.0)
+                track_title_ink: ui.Color.from_rgb(0xf2dfb4u32, 1.0)
+                track_audio: ui.Color.from_rgb(0x0f3d39u32, 1.0)
+                track_audio_ink: ui.Color.from_rgb(0x6fd9cau32, 1.0)
+                sand: ui.Color.from_rgb(0xd1bc8cu32, 1.0)
+                signal: ui.Color.from_rgb(0xff7a42u32, 1.0)
+                node_on: ui.Color.from_rgb(0x5fd48fu32, 1.0)
+                wheel_disc: ui.Color.from_rgb(0x1f1f22u32, 1.0)
+                scope_ground: ui.Color.from_rgb(0x0a0a0bu32, 1.0)
+                scope_red: ui.Color.from_rgb(0xff6b63u32, 1.0)
+                scope_green: ui.Color.from_rgb(0x5fd47fu32, 1.0)
+                scope_blue: ui.Color.from_rgb(0x6aa0ffu32, 1.0)
+            }
+        }
+        .DraftingStock => {
+            let ink = ui.Color.from_rgb(0x141415u32, 1.0)
+            Palette {
+                dark: false
+                ground: ui.Color.from_rgb(0xdedbd3u32, 1.0)
+                surface: ui.Color.from_rgb(0xfbfaf7u32, 1.0)
+                raised: ui.Color.from_rgb(0xeeebe4u32, 1.0)
+                well: ui.Color.from_rgb(0xd3cfc4u32, 1.0)
+                line: ink.with_alpha(0.10)
+                ink
+                ink2: ink.with_alpha(0.76)
+                ink3: ink.with_alpha(0.62)
+                crimson: ui.Color.from_rgb(0xd31b29u32, 1.0)
+                crimson_hover: ui.Color.from_rgb(0xb81623u32, 1.0)
+                on_crimson: ui.Color.from_rgb(0xffffffu32, 1.0)
+                lane: ui.Color.from_rgb(0xf1eee7u32, 1.0)
+                clip: ui.Color.from_rgb(0xd8d4cau32, 1.0)
+                track_title: ui.Color.from_rgb(0xecdcb2u32, 1.0)
+                track_title_ink: ui.Color.from_rgb(0x4d3b12u32, 1.0)
+                track_audio: ui.Color.from_rgb(0xc9e4dfu32, 1.0)
+                track_audio_ink: ui.Color.from_rgb(0x0a5e56u32, 1.0)
+                sand: ui.Color.from_rgb(0x6d5626u32, 1.0)
+                signal: ui.Color.from_rgb(0xb03a00u32, 1.0)
+                node_on: ui.Color.from_rgb(0x0e703du32, 1.0)
+                wheel_disc: ui.Color.from_rgb(0xf1eee7u32, 1.0)
+                scope_ground: ui.Color.from_rgb(0x0a0a0bu32, 1.0) // Scopes ALWAYS on dark #0A0A0B!
+                scope_red: ui.Color.from_rgb(0xc9302au32, 1.0)
+                scope_green: ui.Color.from_rgb(0x0e703du32, 1.0)
+                scope_blue: ui.Color.from_rgb(0x245bb5u32, 1.0)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Exact BloodCut Brand Book Number Formatting (Rioplatense: comma decimal, real `−`, space before unit)
+// ============================================================================
+
+/// Formats float with 1 decimal digit, comma separator, and real minus sign `−` (U+2212).
+pub fn fmt_dec1(val: f32, plus_sign: bool) -> str {
+    let neg = val < -0.049
+    let mag = std.f64.round(val.abs().to_f64() * 10.0).to_u64()
+    let whole = mag / 10u64
+    let frac = mag % 10u64
+    let sign = if neg { "−" } else if plus_sign && mag > 0u64 { "+" } else { "" }
+    "${sign}${whole},${frac}"
+}
+
+/// Formats float with 2 decimal digits, comma separator, and real minus sign `−`.
+pub fn fmt_dec2(val: f32, plus_sign: bool) -> str {
+    let neg = val < -0.0049
+    let mag = std.f64.round(val.abs().to_f64() * 100.0).to_u64()
+    let whole = mag / 100u64
+    let frac = mag % 100u64
+    let sign = if neg { "−" } else if plus_sign && mag > 0u64 { "+" } else { "" }
+    let f_str = if frac < 10u64 { "0${frac}" } else { "${frac}" }
+    "${sign}${whole},${f_str}"
+}
+
+/// Formats integer with real minus sign `−` and optional unit.
+pub fn fmt_int(val: f32, plus_sign: bool) -> str {
+    let r = std.f64.round(val.to_f64()).to_i64()
+    if r < 0 { "−${(-r)}" } else if plus_sign && r > 0 { "+${r}" } else { "${r}" }
+}
+
+pub fn fmt_ev(stops: f32) -> str { "${fmt_dec2(stops, true)} EV" }
+pub fn fmt_pct(pct: f32) -> str { "${fmt_int(pct, false)} %" }
+pub fn fmt_db(db: f32) -> str { "${fmt_dec1(db, true)} dB" }
+pub fn fmt_sec(ms: i64) -> str { "${fmt_dec1(ms.to_f32() / 1000.0, false)} s" }
+pub fn fmt_pan(p: f32) -> str {
+    let pct = std.f64.round((p.abs() * 100.0).to_f64()).to_i64()
+    if pct < 4 { "Centro" } else if p < 0.0 { "I ${pct}" } else { "D ${pct}" }
+}
+
+/// Exact BloodCut timecode (`MM:SS:FF` as on Brand Book pages 11, 14, 17, 19).
+pub fn fmt_short_tc(t: bc_time.Time, fps: bc_time.FrameRate) -> str {
+    let nom = fps.nominal_fps()
+    let frames = std.num.max<i64>(t.to_frame(fps), 0).to_u64()
+    let ff = frames % nom
+    let secs = (frames / nom) % 60u64
+    let mins = (frames / nom) / 60u64
+    let ms_s = if mins < 10u64 { "0${mins}" } else { "${mins}" }
+    let ss_s = if secs < 10u64 { "0${secs}" } else { "${secs}" }
+    let ff_s = if ff < 10u64 { "0${ff}" } else { "${ff}" }
+    "${ms_s}:${ss_s}:${ff_s}"
+}
+
+// ============================================================================
+// Official BloodCut Typography Helpers (Brand Book Page 14)
+// ============================================================================
+
+pub fn font_heading() -> ui.Font { ui.Font.sized(15.0, ui.FACE_SEMIBOLD) }
+pub fn font_workspace() -> ui.Font { ui.Font.sized(14.0, ui.FACE_SEMIBOLD) }
+pub fn font_body() -> ui.Font { ui.Font.sized(13.0, ui.FACE_REGULAR) }
+pub fn font_body_strong() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MEDIUM) }
+pub fn font_label() -> ui.Font { ui.Font.sized(12.0, ui.FACE_MEDIUM) }
+pub fn font_clip() -> ui.Font { ui.Font.sized(11.0, ui.FACE_MEDIUM) }
+pub fn font_timecode() -> ui.Font { ui.Font.sized(13.0, ui.FACE_TABULAR_MONO) }
+pub fn font_data() -> ui.Font { ui.Font.sized(12.0, ui.FACE_TABULAR_MONO) }
+pub fn font_ruler() -> ui.Font { ui.Font.sized(11.0, ui.FACE_TABULAR_MONO) }
+pub fn font_figure() -> ui.Font { ui.Font.sized(30.0, ui.FACE_SEMIBOLD) }
+
+// ============================================================================
+// Official BloodCut Component Primitives (Zero lines between panels, 10pt radius, 8pt air)
+// ============================================================================
+
+/// Draws the official BloodCut Symbol (`bloodcut-simbolo-chico-tinta-clara.svg`):
+/// 4 crisp mitered ink crop-mark escuadras around a solid seamless crimson square (ZERO diagonal seam!).
+pub fn draw_brand_symbol<Msg>(mut v: ui.View<Msg>, key: str, size: f32, pal: Palette) {
+    let q_sz = std.f32.round(size * 0.34)
+    v.stack(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center }) { mut v =>
+        v.canvas("sym_frame", ui.Size { w: size, h: size }) { mut c, _ =>
+            let sw = std.f32.max(size * 0.115, 2.0)
+            let half = sw * 0.5
+            let stroke = ui.canvas.StrokeStyle { width: sw, ink: pal.ink }
+            let m = size * 0.10
+            let arm = size * 0.27
+            let e = size - m
+            // Top-left L (mitered with half-stroke overlap)
+            c.line(ui.canvas.Pt.new(m, m + arm), ui.canvas.Pt.new(m, m - half), stroke)
+            c.line(ui.canvas.Pt.new(m - half, m), ui.canvas.Pt.new(m + arm, m), stroke)
+            // Top-right L
+            c.line(ui.canvas.Pt.new(e - arm, m), ui.canvas.Pt.new(e + half, m), stroke)
+            c.line(ui.canvas.Pt.new(e, m - half), ui.canvas.Pt.new(e, m + arm), stroke)
+            // Bottom-right L
+            c.line(ui.canvas.Pt.new(e, e - arm), ui.canvas.Pt.new(e, e + half), stroke)
+            c.line(ui.canvas.Pt.new(e + half, e), ui.canvas.Pt.new(e - arm, e), stroke)
+            // Bottom-left L
+            c.line(ui.canvas.Pt.new(m + arm, e), ui.canvas.Pt.new(m - half, e), stroke)
+            c.line(ui.canvas.Pt.new(m, e + half), ui.canvas.Pt.new(m, e - arm), stroke)
+        }
+        v.decorative()
+        // Solid seamless quad for the crimson center square (no triangle diagonal!)
+        v.rect("sym_sq", ui.Box { w: .Fixed { pt: q_sz }, h: .Fixed { pt: q_sz }, style: v.style(ui.Style { bg: .Some(pal.crimson), radius: 1.0 }) })
+    }
+}
+
+/// Draggable 8 pt vertical gutter splitter between side-by-side panels (pure 8 pt air at rest, subtle grip on hover!).
+pub fn bc_v_splitter<Msg>(mut v: ui.View<Msg>, key: str, pal: Palette, on_drag_x: (ui.DragKind, f32) -> Option<Msg>) {
+    let sp_st = v.style(ui.Style { hover_bg: .Some(pal.well.with_alpha(0.55)), pressed_bg: .Some(pal.crimson.with_alpha(0.65)), radius: 3.0 })
+    v.col(key, ui.Box { w: .Fixed { pt: 8.0 }, h: .Fill, align: .Center, justify: .Center, style: sp_st }) { mut v =>
+        v.on_drag { ev =>
+            if ev.kind is .Cancel { .None } else { on_drag_x(ev.kind, ev.x) }
+        }
+        v.rect("g", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 28.0 }, style: v.style(ui.Style { bg: .Some(pal.line), radius: 1.0 }) })
+    }
+}
+
+/// Draggable 8 pt horizontal gutter splitter between top & bottom panels (pure 8 pt air at rest, subtle grip on hover!).
+pub fn bc_h_splitter<Msg>(mut v: ui.View<Msg>, key: str, pal: Palette, on_drag_y: (ui.DragKind, f32) -> Option<Msg>) {
+    let sp_st = v.style(ui.Style { hover_bg: .Some(pal.well.with_alpha(0.55)), pressed_bg: .Some(pal.crimson.with_alpha(0.65)), radius: 3.0 })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, align: .Center, justify: .Center, style: sp_st }) { mut v =>
+        v.on_drag { ev =>
+            if ev.kind is .Cancel { .None } else { on_drag_y(ev.kind, ev.y) }
+        }
+        v.rect("g", ui.Box { w: .Fixed { pt: 36.0 }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(pal.line), radius: 1.0 }) })
+    }
+}
+
+/// Clean BloodCut Toggle Switch Row (replaces cluttered CapCut Pro checkboxes with calm Obsidian/Sand switches!).
+pub fn bc_toggle_row<Msg>(mut v: ui.View<Msg>, key: str, label: str, on: bool, pal: Palette, move msg: Msg) {
+    let r_st = v.style(ui.Style { hover_bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(4.0, 4.0) })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, justify: .SpaceBetween, style: r_st }) { mut v =>
+        v.on_click(move msg)
+        v.text("lb", label, v.style(ui.Style { color: .Some(if on { pal.ink } else { pal.ink2 }), font: font_label() }))
+        let track_bg = if on { pal.ink } else { pal.well }
+        let knob_bg = if on { pal.surface } else { pal.ink2 }
+        let k_pad = v.style(ui.Style { bg: .Some(track_bg), corners: .Capsule, pad: ui.Insets { left: if on { 15.0 } else { 2.0 }, top: 2.0, right: 2.0, bottom: 2.0 } })
+        v.row("sw", ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 17.0 }, align: .Center, style: k_pad }) { mut v =>
+            v.rect("kn", ui.Box { w: .Fixed { pt: 13.0 }, h: .Fixed { pt: 13.0 }, style: v.style(ui.Style { bg: .Some(knob_bg), corners: .Circle }) })
+        }
+    }
+}
+
+/// Official BloodCut `Button`: primary (crimson, ONLY for Exportar!), secondary (`raised`), or quiet.
+pub fn bc_button_primary<Msg>(mut v: ui.View<Msg>, key: str, label: str, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(pal.crimson)
+        hover_bg: .Some(pal.crimson_hover)
+        pressed_bg: .Some(pal.crimson_hover)
+        color: .Some(pal.on_crimson)
+        radius: 6.0
+        pad: ui.Insets.xy(16.0, 8.0)
+        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center)
+        text_trim: .Cap
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 32.0 }, st, move msg)
+}
+
+pub fn bc_button_secondary<Msg>(mut v: ui.View<Msg>, key: str, label: str, fill_w: bool, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(pal.raised)
+        hover_bg: .Some(pal.well)
+        pressed_bg: .Some(pal.well)
+        color: .Some(pal.ink)
+        radius: 6.0
+        pad: ui.Insets.xy(12.0, 8.0)
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, if fill_w { .Center } else { .Left })
+        text_trim: .Cap
+    })
+    let w_sz: ui.Sizing = if fill_w { .Fill } else { .Hug }
+    v.button_box(key, label, w_sz, .Fixed { pt: 32.0 }, st, move msg)
+}
+
+pub fn bc_button_quiet<Msg>(mut v: ui.View<Msg>, key: str, label: str, active: bool, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(if active { pal.raised } else { ui.Color.clear() })
+        hover_bg: .Some(pal.raised)
+        pressed_bg: .Some(pal.well)
+        color: .Some(if active { pal.ink } else { pal.ink2 })
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 7.0)
+        font: font_body_strong()
+        text_trim: .Cap
+    })
+    v.button_box(key, label, .Hug, .Fixed { pt: 30.0 }, st, move msg)
+}
+
+/// Official BloodCut `TextTabs`: active in `ink`, inactive in `ink-3` — NO underline, NO red, NO box!
+pub fn bc_text_tab<Msg>(mut v: ui.View<Msg>, key: str, label: str, active: bool, is_workspace: bool, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: .Some(ui.Color.clear())
+        color: .Some(if active { pal.ink } else { pal.ink3 })
+        hover_color: .Some(pal.ink)
+        pad: ui.Insets.xy(2.0, 4.0)
+        font: if is_workspace { font_workspace() } else { font_body_strong() }
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+/// Official BloodCut `SliderRow` (Brand Book Page 18 & `bloodcut.css`):
+/// Label (`ink-2`, 13pt) — Origin-anchored `well`/`ink-2` 3pt rail with `6x16` vertical `ink` thumb —
+/// Right-aligned tabular mono value (`12pt`). Dragging scrubs smoothly across the entire rail!
+pub fn bc_slider_row<Msg>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    value: f32,
+    min_v: f32,
+    max_v: f32,
+    origin_v: f32,
+    val_text: str,
+    track_w: f32,
+    pal: Palette,
+    on_change: f32 -> Msg,
+) {
+    let span = std.f32.max(max_v - min_v, 1e-5)
+    let ratio = std.f32.clamp((value - min_v) / span, 0.0, 1.0)
+    let orig_r = std.f32.clamp((origin_v - min_v) / span, 0.0, 1.0)
+    let lo_r = std.f32.min(ratio, orig_r)
+    let hi_r = std.f32.max(ratio, orig_r)
+    let thumb_w: f32 = 6.0
+    let travel = std.f32.max(track_w - thumb_w, 1.0)
+    let thumb_x = travel * ratio
+    let fill_l = track_w * lo_r
+    let fill_w = std.f32.max(track_w * (hi_r - lo_r), 0.0)
+
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }) { mut v =>
+        let lbl_st = v.style(ui.Style { color: .Some(pal.ink2), font: font_body() })
+        v.text_box("lbl", label, .Fixed { pt: 92.0 }, .Hug, lbl_st)
+
+        // Draggable origin-anchored rail + 6x16 vertical thumb
+        v.stack("track_wrap", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: 20.0 } }) { mut v =>
+            v.on_drag { ev =>
+                if ev.kind is .Cancel { .None }
+                else {
+                    let r = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(ev.rect.w, 1.0), 0.0, 1.0)
+                    .Some(on_change(min_v + r * span))
+                }
+            }
+            // Background 3pt rail (`well`)
+            v.row("rail_row", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                let rail_st = v.style(ui.Style { bg: .Some(pal.well), radius: 1.5 })
+                v.rect("rail", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: rail_st })
+            }
+            // Active segment from `origin` to `value` (`ink-2`)
+            if fill_w > 0.5 {
+                let act_pad = v.style(ui.Style { pad: ui.Insets { left: fill_l, top: 0.0, right: 0.0, bottom: 0.0 } })
+                v.row("act_row", ui.Box { w: .Fill, h: .Fill, align: .Center, style: act_pad }) { mut v =>
+                    let act_st = v.style(ui.Style { bg: .Some(pal.ink2), radius: 1.5 })
+                    v.rect("act", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 3.0 }, style: act_st })
+                }
+            }
+            // 6x16 vertical thumb (`ink`, 3pt radius)
+            let th_pad = v.style(ui.Style { pad: ui.Insets { left: thumb_x, top: 0.0, right: 0.0, bottom: 0.0 } })
+            v.row("th_row", ui.Box { w: .Fill, h: .Fill, align: .Center, style: th_pad }) { mut v =>
+                let th_st = v.style(ui.Style { bg: .Some(pal.ink), radius: 3.0 })
+                v.rect("th", ui.Box { w: .Fixed { pt: thumb_w }, h: .Fixed { pt: 14.0 }, style: th_st })
+            }
+        }
+
+        let val_st = v.style(ui.Style {
+            color: .Some(pal.ink)
+            font: ui.Font.aligned(12.0, ui.FACE_TABULAR_MONO, .Right)
+        })
+        v.text_box("val", val_text, .Fill, .Hug, val_st)
+    }
+}
+
+/// Generates the exact BloodCut Color Wheel disc RGBA8 texture (`size x size`):
+/// 5 px vibrant chromatic perimeter ring + `#1F1F22` (or light `#F1EEE7`) neutral center
+/// with subtle 34% radial chromatic tint near the outer edge (Brand Book Page 18 & `bloodcut.css`).
+pub fn build_color_wheel_rgba8(size: u64, dark: bool) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled<u8>(size * size * 4u64, 0u8)
+    let half = size.to_f32() * 0.5
+    let bg_r: f32 = if dark { 31.0 / 255.0 } else { 241.0 / 255.0 }
+    let bg_g: f32 = if dark { 31.0 / 255.0 } else { 238.0 / 255.0 }
+    let bg_b: f32 = if dark { 34.0 / 255.0 } else { 231.0 / 255.0 }
+    let rim_frac: f32 = 1.0 - (5.0 / std.f32.max(half, 10.0))
+
+    for y in 0..size {
+        for x in 0..size {
+            let dx = (x.to_f32() + 0.5 - half) / half
+            let dy = (y.to_f32() + 0.5 - half) / half
+            let d = std.f32.sqrt(dx * dx + dy * dy)
+            let o = (y * size + x) * 4u64
+            if d > 1.0 {
+                out[o + 3u64] = 0u8
+                continue
+            }
+            // Anti-aliased outer edge
+            let alpha = std.f32.clamp((1.0 - d) * half, 0.0, 1.0)
+            // Conic hue angle (matching bloodcut.css: 90° start -> red -> magenta -> blue -> cyan -> green -> yellow)
+            let ang = std.f64.atan2(dy.to_f64(), dx.to_f64())
+            let h = ((ang / (2.0 * 3.14159265)) + 1.0).to_f32()
+            let ring_rgb = bc_color.hsl_to_rgb(h, 0.88, 0.58)
+            let col = if d >= rim_frac {
+                ring_rgb
+            } else {
+                // Smooth radial tint (0% in inner 20%, ramping to 34% near rim) so center stays color-neutral!
+                let t = std.f32.clamp((d - 0.18) / std.f32.max(rim_frac - 0.18, 0.1), 0.0, 1.0)
+                let tint = t * t * 0.34
+                bc_color.Vec3.new(
+                    bg_r * (1.0 - tint) + ring_rgb.r * tint,
+                    bg_g * (1.0 - tint) + ring_rgb.g * tint,
+                    bg_b * (1.0 - tint) + ring_rgb.b * tint,
+                )
+            }
+            out[o] = std.f32.round(std.f32.clamp(col.r, 0.0, 1.0) * 255.0).to_u8()
+            out[o + 1u64] = std.f32.round(std.f32.clamp(col.g, 0.0, 1.0) * 255.0).to_u8()
+            out[o + 2u64] = std.f32.round(std.f32.clamp(col.b, 0.0, 1.0) * 255.0).to_u8()
+            out[o + 3u64] = std.f32.round(alpha * 255.0).to_u8()
+        }
+    }
+    out
+}

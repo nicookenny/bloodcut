@@ -1,0 +1,76 @@
+namespace bc_timeline
+
+test "demo project builds cleanly with Rompiente structure and cut navigation" {
+    let p = Project.rompiente_demo()
+    assert p.name == "Rompiente, corte 03"
+    assert p.tracks.main.clips.len() == 5u64
+    assert p.duration().to_ms() >= 19600
+    assert prev_cut_time(p).to_ms() == 3900
+    assert next_cut_time(p).to_ms() == 7700
+    if active_video_clip_at(p, p.playhead) is .Some(c) {
+        assert c.name == "Tubo lento"
+    } else {
+        assert false
+    }
+}
+
+test "blade split, diff-based ripple delete, and compound undo/redo" {
+    let p = Project.rompiente_demo()
+    let hist = EditHistory.new()
+    let orig_count = p.tracks.main.clips.len()
+    let orig_dur = p.tracks.main.clips[1].range.duration.to_ms()
+
+    // 1. Split "Tubo lento" at playhead (5917 ms)
+    hist.push("Dividir Tubo lento", p)
+    let split_id = split_at_playhead(mut p)
+    assert split_id is .Some(_)
+    assert p.tracks.main.clips.len() == orig_count + 1u64
+
+    // 2. Ripple delete the left half -> subsequent clips shift cleanly left!
+    let target_id = p.tracks.main.clips[1].id
+    let removed_dur = p.tracks.main.clips[1].range.duration.flicks
+    let third_start_before = p.tracks.main.clips[2].range.start.flicks
+    hist.push("Borrar con ripple", p)
+    assert delete_clip(mut p, target_id, true)
+    assert p.tracks.main.clips.len() == orig_count
+    assert p.tracks.main.clips[1].range.start.flicks == third_start_before - removed_dur
+
+    // 3. Undo both steps restores exact original duration & clip count
+    assert hist.undo(mut p) is .Some(_)
+    assert hist.undo(mut p) is .Some(_)
+    assert p.tracks.main.clips.len() == orig_count
+    assert p.tracks.main.clips[1].range.duration.to_ms() == orig_dur
+
+    // 4. Redo re-applies split cleanly
+    assert hist.redo(mut p) is .Some(_)
+    assert p.tracks.main.clips.len() == orig_count + 1u64
+}
+
+test "keyframe cubic-bezier interpolation" {
+    let kfs: Vec<Keyframe> = [
+        Keyframe { time: bc_time.Time.from_ms(0), value: 100.0, easing: .CubicBezier { x1: 0.19, y1: 1.0, x2: 0.22, y2: 1.0 } }
+        Keyframe { time: bc_time.Time.from_ms(1000), value: 150.0, easing: .Linear }
+    ]
+    let v0 = eval_keyframes(kfs.view_of(), bc_time.Time.from_ms(0), 100.0)
+    let vmid = eval_keyframes(kfs.view_of(), bc_time.Time.from_ms(500), 100.0)
+    let v1 = eval_keyframes(kfs.view_of(), bc_time.Time.from_ms(1000), 100.0)
+    assert (v0 - 100.0).abs() < 1e-4
+    assert vmid > 135.0 && vmid < 150.0 // fast ease-out Paisanos curve!
+    assert (v1 - 150.0).abs() < 1e-4
+}
+
+test "bcut JSON and CapCut draft_content.json round-trip" {
+    let p = Project.rompiente_demo()
+    let bcut = project_to_json(p)
+    let p2 = project_from_json(bcut)?
+    assert p2.name == p.name
+    assert p2.tracks.main.clips.len() == p.tracks.main.clips.len()
+
+    let cc_json = export_capcut_draft_json(p)
+    assert cc_json.contains("target_timerange")
+    assert cc_json.contains("materials")
+    let imported = import_capcut_draft_json(cc_json)?
+    assert imported.tracks.main.clips.len() == 5u64
+    assert imported.tracks.audio.len() == 3u64
+    assert imported.tracks.main.clips[1].range.start.to_ms() == 3700
+}

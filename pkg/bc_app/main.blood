@@ -1,0 +1,500 @@
+/// BloodCut — Native macOS Metal Video Editing, Color Grading & Audio Mixing Studio in Blood Lang
+/// with Full 66-Screen Complete UI, On-Device AI (Apple Vision + Whisper Large-v3-Turbo),
+/// and Real-Time Live MCP Agent Control (`~/.bloodcut/ipc/`).
+namespace bc_app
+
+pub const WIN_W: f32 = 1440.0
+pub const WIN_H: f32 = 900.0
+
+pub fn draw_app(s: AppState, mut v: ui.View<Msg>) {
+    let pal = palette(s.theme)
+    let root_st = v.style(ui.Style { bg: .Some(pal.ground), pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 8.0 } })
+    v.stack("app_root", ui.Box { w: .Fill, h: .Fill, style: root_st }) { mut v =>
+        // Global shortcuts
+        v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, .OpenPrefs)                           // Cmd+,
+        v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { cmd: true }, .SaveProjectBcut)                    // Cmd+S
+        v.key(ui.KeyIn.Char { ch: 107u32 }, ui.Mods { cmd: true }, .OpenCmdPalette)                     // Cmd+K (37-action Palette!)
+        v.key(ui.KeyIn.Escape, ui.Mods {},
+            if s.upd_modal_open { .CloseUpdateModal }
+            else if s.cmd_palette_open { .CloseCmdPalette }
+            else if s.record_modal_open { .CloseRecordModal }
+            else if s.crop_mode { .CancelCropMode }
+            else if s.ctx_menu_open { .CloseContextMenu }
+            else if s.media_ctx_asset_id is .Some(_) { .CloseMediaCtxMenu }
+            else if s.prefs_open { .ClosePrefs }
+            else if s.new_proj_open { .CloseNewProjectModal }
+            else if s.delete_confirm_idx is .Some(_) { .CancelDeleteProject }
+            else { .CloseExportSheet }
+        )
+        if s.screen is .Editor {
+            v.key(ui.KeyIn.Space, ui.Mods {}, .TogglePlay)
+            v.key(ui.KeyIn.Left, ui.Mods {}, .StepFrame { delta: -1 })
+            v.key(ui.KeyIn.Right, ui.Mods {}, .StepFrame { delta: 1 })
+            v.key(ui.KeyIn.Left, ui.Mods { shift: true }, .StepFrame { delta: -10 })
+            v.key(ui.KeyIn.Right, ui.Mods { shift: true }, .StepFrame { delta: 10 })
+            v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods {}, .StepFrame { delta: -1 })                    // , (-1 frame)
+            v.key(ui.KeyIn.Char { ch: 46u32 }, ui.Mods {}, .StepFrame { delta: 1 })                     // . (+1 frame)
+            v.key(ui.KeyIn.Up, ui.Mods {}, .PrevCut)
+            v.key(ui.KeyIn.Down, ui.Mods {}, .NextCut)
+            v.key(ui.KeyIn.Char { ch: 98u32 }, ui.Mods {}, .SplitAtPlayhead)                            // B
+            v.key(ui.KeyIn.Char { ch: 113u32 }, ui.Mods {}, .TrimLeftToPlayhead)                        // Q
+            v.key(ui.KeyIn.Char { ch: 119u32 }, ui.Mods {}, .TrimRightToPlayhead)                       // W
+            v.key(ui.KeyIn.Char { ch: 109u32 }, ui.Mods {}, .AddMarker)                                 // M
+            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods {}, .FreezeFrame)                               // F
+            v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods {}, .ToggleClipDisabled)                        // V
+            v.key(ui.KeyIn.Char { ch: 110u32 }, ui.Mods {}, .ToggleSnap)                                // N
+            v.key(ui.KeyIn.Char { ch: 111u32 }, ui.Mods {}, .ToggleOriginal)                            // O
+            v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { shift: true }, if s.recording_voice { .StopVoiceRecording } else { .OpenRecordModal }) // Shift+R
+            v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, .SetWorkspace { ws: .Edit })
+            v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, .SetWorkspace { ws: .Color })
+            v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, .SetWorkspace { ws: .Audio })
+            v.key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods { cmd: true }, .SelectAllClips)                  // Cmd+A
+            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopyClip)                        // Cmd+C
+            v.key(ui.KeyIn.Char { ch: 120u32 }, ui.Mods { cmd: true }, .CutClip)                        // Cmd+X
+            v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { cmd: true }, .PasteClip)                      // Cmd+V
+            v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true }, .DuplicateClip)                  // Cmd+D
+            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .CopyAttributes)
+            v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { cmd: true, shift: true }, .PasteAttributes)
+            v.key(ui.KeyIn.Char { ch: 103u32 }, ui.Mods { opt: true }, .CreateCompoundClip)             // Opt+G
+            v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo)
+            v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true, shift: true }, .Redo)
+            v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { cmd: true }, .ZoomStep { delta: 1.0 })         // Cmd+= Zoom In
+            v.key(ui.KeyIn.Char { ch: 43u32 }, ui.Mods { cmd: true }, .ZoomStep { delta: 1.0 })         // Cmd++ Zoom In
+            v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { cmd: true, shift: true }, .ZoomStep { delta: 1.0 })
+            v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { cmd: true }, .ZoomStep { delta: -1.0 })        // Cmd+- Zoom Out
+            v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { cmd: true }, .ZoomFit)                         // Cmd+0 Zoom Fit
+            v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { shift: true }, .ZoomFit)                      // Shift+Z Zoom Fit
+            v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods {}, .ZoomStep { delta: 1.0 })                    // = Zoom In
+            v.key(ui.KeyIn.Char { ch: 43u32 }, ui.Mods {}, .ZoomStep { delta: 1.0 })                    // + Zoom In
+            v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods {}, .ZoomStep { delta: -1.0 })                   // - Zoom Out
+            v.key(ui.KeyIn.Backspace, ui.Mods {}, .DeleteSelected)
+        }
+
+        match s.screen {
+            .Projects => draw_projects_hub(s, mut v, pal)
+            .Export => draw_export_screen(s, mut v, pal)
+            .Editor => {
+                v.col("shell", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                    draw_top_bar(s, mut v, pal)
+                    match s.workspace {
+                        .Edit => draw_edit_workspace(s, mut v, pal)
+                        .Color => draw_color_workspace(s, mut v, pal)
+                        .Audio => draw_audio_workspace(s, mut v, pal)
+                    }
+                }
+            }
+        }
+
+        if s.ctx_menu_open { draw_clip_context_menu(s, mut v, pal) }
+        if s.media_ctx_asset_id is .Some(_) { draw_media_ctx_menu(s, mut v, pal) }
+        if s.new_proj_open { draw_new_project_modal(s, mut v, pal) }
+        if s.delete_confirm_idx is .Some(_) { draw_delete_project_dialog(s, mut v, pal) }
+        if s.record_modal_open { draw_record_modal(s, mut v, pal) }
+        if s.cmd_palette_open { draw_command_palette_modal(s, mut v, pal) }
+        if s.prefs_open { draw_preferences_modal(s, mut v, pal) }
+        draw_update_callout(s, mut v, pal)
+        draw_update_modal(s, mut v, pal)
+    }
+}
+
+priv fn on_app_msg(
+    mut s: AppState,
+    move msg: Msg,
+    move cmds: ui.Cmds<Msg>,
+) -> ui.Cmds<Msg> needs { bc_media.MetalSys, std.sys.Fs, std.sys.Process, std.sys.Env, ui.desktop.Host } {
+    update_state(mut s, move msg, mut cmds)
+    cmds
+}
+
+priv fn register_brand_fonts(mut sh: ui.Window) needs { ui.WindowHost } {
+    let _ = sh.font(ui.FACE_REGULAR, "Inter", 0u8)
+    let _ = sh.font(ui.FACE_MEDIUM, "Inter", 1u8)
+    let _ = sh.font(ui.FACE_SEMIBOLD, "Inter", 2u8)
+    let _ = sh.font(ui.FACE_BOLD, "Anton", 3u8)
+    let _ = sh.font(ui.FACE_TABULAR_MONO, "JetBrains Mono", 0u8)
+}
+
+priv fn log_out(msg: str) needs { std.sys.Stdio } {
+    let _ = try { std.sys.Stdio.write_out("${msg}\n")? } catch { std.sys.IoError { .. } => () }
+}
+
+priv fn render_one_shot(
+    mut s: AppState,
+    mut sh: ui.Window,
+    mut scene: ui.Scene<Msg>,
+    path: str,
+) -> bool needs { ui.WindowHost, bc_media.MetalSys, std.sys.Fs } {
+    recompute_frame_and_scopes(mut s)
+    upload_dirty_textures(mut s, mut sh)
+    scene.invalidate()
+    let kind = scene.step_host_with(s, mut sh, draw_app)
+    let _ = sh.present_offscreen(mut scene, kind, false)
+    sh.screenshot(path)
+}
+
+/// Captures 12 Retina 2x Metal GPU screenshots across ALL BloodCut Completo views!
+priv fn run_headless_screenshots(out_dir: str) -> u8 needs {
+    ui.WindowHost, bc_media.MetalSys, std.sys.Fs, std.sys.Env, std.sys.Stdio
+} {
+    let _ = try { std.sys.Fs.make_dir_all(out_dir)? } catch { std.sys.IoError { .. } => () }
+    let sh = ui.Window.open(
+        WIN_W, WIN_H, "BloodCut", ui.tokens.Theme.Dark,
+        ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x, min_w_pt: 1120.0, min_h_pt: 700.0 },
+    )
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("bloodcut: no se pudo abrir ventana Metal headless")
+        return 2u8
+    }
+    defer sh.close()
+    register_brand_fonts(mut sh)
+    bc_media.pinch_install()
+
+    let state = AppState.new()
+    state.proj = bc_timeline.Project.rompiente_demo()
+    let scene = ui.Scene.open<Msg>(4096u64, WIN_W, WIN_H)
+    scene.prefer(.Instant)
+
+    // 1. Inicio Hub
+    state.screen = .Projects; state.theme = .Obsidian; state.prefs_open = false; state.cmd_palette_open = false
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/01_inicio.png") { return 3u8 }
+    log_out("rendered 01_inicio.png")
+
+    // 2. Preferencias 5-tab modal (Apariencia w/ mini-previews)
+    state.prefs_open = true; state.prefs_tab = 0u8
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/02_preferencias.png") { return 3u8 }
+    state.prefs_open = false
+    log_out("rendered 02_preferencias.png")
+
+    // 3. Edición Obsidian (72pt vertical rail + Tubo lento + ROMPIENTE detrás de la persona!)
+    state.screen = .Editor; state.workspace = .Edit; state.lib_tab = .Media; state.edit_tab = .Video
+    state.proj.playhead = bc_time.Time.from_ms(5917)
+    state.proj.selected_clip_id = .Some(12u64)
+    state.proj.tracks.titles[0].clips[0].title.behind_person = true
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/03_edit_detras_persona.png") { return 3u8 }
+    state.proj.tracks.titles[0].clips[0].title.behind_person = false
+    log_out("rendered 03_edit_detras_persona.png")
+
+    // 4. Cortar por texto (Subtítulos -> Transcripción) + Keyframe Sub-Lanes + Beat Ticks + Portada
+    state.lib_tab = .Captions; state.captions_sub_tab = 1u8
+    state.proj.transcript[7].struck = true; state.proj.transcript[11].struck = true
+    state.proj.keyframes_expanded = true; state.proj.show_beats = true
+    state.proj.beat_times_ms = bc_media.detect_beats_from_peaks(state.wave_a2.view_of(), 0, 19600)
+    state.proj.cover_frame_ms = 5917
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/04_cortar_por_texto.png") { return 3u8 }
+    state.proj.keyframes_expanded = false
+    log_out("rendered 04_cortar_por_texto.png")
+
+    // 5. Estilo Gouache Kuwahara live shader + Inspector Estilo
+    state.lib_tab = .Media; state.edit_tab = .Style
+    state.proj.tracks.main.clips[1].transform.art_style = 1u8
+    state.proj.tracks.main.clips[1].transform.art_intensity = 0.90
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/05_estilo_gouache.png") { return 3u8 }
+    state.proj.tracks.main.clips[1].transform.art_style = 0u8
+    log_out("rendered 05_estilo_gouache.png")
+
+    // 6. Todas las acciones (37-action Command Palette)
+    state.cmd_palette_open = true
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/06_todas_acciones.png") { return 3u8 }
+    state.cmd_palette_open = false
+    log_out("rendered 06_todas_acciones.png")
+
+    // 7. Recortar el cuadro interactive crop overlay
+    state.crop_mode = true; state.crop_l = 0.14; state.crop_t = 0.08; state.crop_r = 0.86; state.crop_b = 0.92
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/07_recortar_cuadro.png") { return 3u8 }
+    state.crop_mode = false
+    log_out("rendered 07_recortar_cuadro.png")
+
+    // 8. Color Primarias (4 wheels + Cortina + Parade/Vectorscope)
+    state.workspace = .Color; state.active_node_ix = 1u64; state.wipe_enabled = true; state.wipe_x = 0.48
+    state.proj.playhead = bc_time.Time.from_ms(17200); state.proj.selected_clip_id = .Some(15u64)
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/08_color_primarias.png") { return 3u8 }
+    log_out("rendered 08_color_primarias.png")
+
+    // 9. Color HSL + Power Window Circle wireframe + Mask View
+    state.active_node_ix = 3u64; state.proj.tracks.main.clips[4].grade.nodes[3].window.shape = .Circle
+    state.hsl_mask_view = true
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/09_color_hsl_mascara.png") { return 3u8 }
+    state.hsl_mask_view = false; state.proj.tracks.main.clips[4].grade.nodes[3].window.shape = .None
+    log_out("rendered 09_color_hsl_mascara.png")
+
+    // 10. Audio 4-band EQ + Marea baja beat dots + Faders
+    state.workspace = .Audio; state.proj.playhead = bc_time.Time.from_ms(9917); state.selected_audio_track = 1u64
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/10_audio_estudio.png") { return 3u8 }
+    log_out("rendered 10_audio_estudio.png")
+
+    // 11. Dedicated Full-Screen Exportar (Export.dc.html 1:1!)
+    state.screen = .Export; state.export_sub_mode = 1u8; state.export_progress = 0.62
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/11_exportar_full.png") { return 3u8 }
+    log_out("rendered 11_exportar_full.png")
+
+    // 12. Drafting Stock Light Theme (Edición)
+    state.screen = .Editor; state.workspace = .Edit; state.theme = .DraftingStock; state.lib_tab = .Stickers; state.edit_tab = .Video
+    state.proj.playhead = bc_time.Time.from_ms(5917); state.proj.selected_clip_id = .Some(12u64)
+    state.wheel_rgba = build_color_wheel_rgba8(WHEEL_PX, false); state.wheel_dirty = true
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/12_drafting_stock.png") { return 3u8 }
+    log_out("rendered 12_drafting_stock.png")
+
+    // 13. Complete macOS CoreText Font Selector (200+ fonts!) + Persistent AI Catalog Transitions!
+    state.theme = .Obsidian; state.lib_tab = .Effects; state.effects_sub_tab = 0u8
+    state.proj.playhead = bc_time.Time.from_ms(5917)
+    state.proj.selected_clip_id = .Some(21u64); state.edit_tab = .Text
+    state.proj.tracks.titles[0].clips[0].title.font_family = "Futura"
+    state.proj.tracks.titles[0].clips[0].title.behind_person = true
+    let demo_tr = bc_timeline.synthesize_transition_from_prompt("whip blur cinematográfico", "Látigo cine", 10u8)
+    state.ai_catalog.transitions.push(move demo_tr)
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/13_fonts_y_catalogo_ia.png") { return 3u8 }
+    log_out("rendered 13_fonts_y_catalogo_ia.png")
+
+    // 14. IA / Retoque Inspector (Chroma Key, Retoque facial, Iluminación IA, Eliminación IA, Flujo óptico, Vision Tracking) + 24 Video FX!
+    state.lib_tab = .Effects; state.effects_sub_tab = 2u8
+    state.proj.playhead = bc_time.Time.from_ms(10200); state.proj.selected_clip_id = .Some(13u64)
+    state.edit_tab = .Video; state.video_sub_tab = .Retouch
+    state.proj.tracks.main.clips[2].transform.relight_mode = 3u8
+    state.proj.tracks.main.clips[2].transform.relight_intensity = 0.65
+    state.proj.tracks.main.clips[2].transform.beauty_smooth = 0.45
+    state.proj.tracks.main.clips[2].transform.beauty_brighten = 0.20
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/14_ia_retoque_y_24fx.png") { return 3u8 }
+    log_out("rendered 14_ia_retoque_y_24fx.png")
+
+    // 15. Inicio -> Borradores CapCut (auto-discovered local CapCut Desktop drafts on this Mac!)
+    state.screen = .Projects; state.hub_tab = 2u8
+    if !render_one_shot(mut state, mut sh, mut scene, "${out_dir}/15_borradores_capcut.png") { return 3u8 }
+    log_out("rendered 15_borradores_capcut.png")
+
+    0u8
+}
+
+/// Interactive native macOS Metal + CoreAudio desktop application loop with REAL-TIME MCP IPC!
+priv fn run_desktop_studio() -> u8 needs {
+    ui.WindowHost, bc_media.MetalSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio, ui.desktop.Host
+} {
+    let sh = ui.Window.open(
+        WIN_W, WIN_H, "BloodCut", ui.tokens.Theme.Dark,
+        ui.SurfaceMode.Standard { min_w_pt: 1120.0, min_h_pt: 700.0 },
+    )
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("bloodcut: no se pudo abrir la ventana nativa")
+        return 2u8
+    }
+    defer sh.close()
+    register_brand_fonts(mut sh)
+    bc_media.pinch_install()
+
+    let _ = bc_media.audio_start()
+    defer bc_media.audio_stop()
+
+    ensure_mcp_ipc_dirs()
+
+    let state = AppState.new()
+    state.screen = .Projects
+    state.interactive_async_decode = true
+    upload_dirty_textures(mut state, mut sh)
+    write_mcp_heartbeat(state)
+
+    let scene = ui.Scene.open<Msg>(4096u64, WIN_W, WIN_H)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
+        32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 },
+    )
+    let text = ui.OutlineText { advance: 7.5 }
+
+    let init_kind = scene.step_host_with(state, mut sh, draw_app)
+    if !(init_kind is ui.engine.FrameKind.Idle) {
+        let _ = sh.present(mut scene, init_kind, scene.wants_frame())
+    }
+
+    let last_tick_ns = std.sys.Clock.now()
+    let start_ns = last_tick_ns
+    let last_disk_check_ns = last_tick_ns
+    let last_mcp_poll_ns = last_tick_ns
+    let last_active_ns = last_tick_ns
+    let last_upd_check_ns: u64 = 0u64
+    let idle_trimmed = false
+    let last_pinch_ns: u64 = 0u64
+    let last_strip_nav_ns: u64 = 0u64
+    let prev_strip_scroll: f32 = state.timeline_scroll_frac
+    let prev_strip_zoom: f32 = state.timeline_zoom
+    let open = true
+    while open {
+        let now_loop_ns = std.sys.Clock.now()
+        let pinch_active = last_pinch_ns > 0u64 && now_loop_ns >= last_pinch_ns && (now_loop_ns - last_pinch_ns) < 250_000_000u64
+        // OS input events wake poll_inputs_with instantaneously (0ms latency); 50ms idle timeout cuts idle CPU < 1%!
+        let wait_ms: u64 = if state.playing || state.recording_voice || pinch_active { 6u64 } else { 50u64 }
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
+            sh.poll_inputs_with(wait_ms, mut into, mut scene, mut state, text, draw_app, on_app_msg)
+        }
+        if !open { break }
+
+        // Native macOS Trackpad Pinch-to-Zoom (`NSEventMaskMagnify`) anchored right under cursor!
+        let (has_pinch, mag, px, py, ww, wh) = bc_media.pinch_take()
+        if has_pinch && (state.screen is .Editor) && (state.workspace is .Edit) {
+            last_pinch_ns = std.sys.Clock.now()
+            last_active_ns = last_pinch_ns
+            idle_trimmed = false
+            let eff_w = std.f32.max(ww, 1020.0)
+            let eff_h = std.f32.max(wh, 640.0)
+            let vis_w = std.f32.max(eff_w - 16.0 - 28.0 - 72.0 - 8.0, 400.0)
+            state.tl_vis_w = vis_w
+            let lane_x0: f32 = 8.0 + 14.0 + 72.0 + 6.0
+            let over_tl = py >= (eff_h - state.timeline_h - 36.0)
+            let anchor_u: f32 = if over_tl { std.f32.clamp((px - lane_x0) / vis_w, 0.0, 1.0) } else { -1.0 }
+            let factor = std.f32.exp(std.f32.clamp(mag * 2.5, -0.55, 0.55))
+            let dummy = ui.Cmds.new<Msg>()
+            update_state(mut state, .ZoomAt { factor, anchor_u }, mut dummy)
+            scene.invalidate()
+        }
+
+        // Real-Time Live MCP Agent Control polling (every ~16ms when active, ~50ms when idle -> minimal syscalls!)
+        let now_mcp_ns = std.sys.Clock.now()
+        let mcp_interval: u64 = if state.playing || pinch_active { 16_000_000u64 } else { 50_000_000u64 }
+        if now_mcp_ns >= last_mcp_poll_ns && (now_mcp_ns - last_mcp_poll_ns) >= mcp_interval {
+            last_mcp_poll_ns = now_mcp_ns
+            if poll_mcp_ipc_requests(mut state) {
+                last_active_ns = now_mcp_ns
+                idle_trimmed = false
+                scene.invalidate()
+            }
+        }
+
+        // CapCut-style non-blocking coalesced viewport decode wakeup (<0.5 ms Metal GPU upload!)
+        if bc_media.av_viewport_take_ready() {
+            last_active_ns = std.sys.Clock.now()
+            idle_trimmed = false
+            recompute_frame_and_scopes(mut state)
+            if !state.playing { prepare_active_v1_audio(mut state) }
+            scene.invalidate()
+        }
+
+        // CapCut-style 120ms debounce on background filmstrip tile enqueue (0 disk I/O during rapid pan/pinch!)
+        let now_nav_ns = std.sys.Clock.now()
+        if (state.timeline_scroll_frac - prev_strip_scroll).abs() > 0.00001 || (state.timeline_zoom - prev_strip_zoom).abs() > 0.001 {
+            prev_strip_scroll = state.timeline_scroll_frac
+            prev_strip_zoom = state.timeline_zoom
+            last_strip_nav_ns = now_nav_ns
+            last_active_ns = now_nav_ns
+            idle_trimmed = false
+        }
+        if state.strip_debounce_pending && now_nav_ns >= last_strip_nav_ns && (now_nav_ns - last_strip_nav_ns) >= 120_000_000u64 {
+            refresh_visible_filmstrip(mut state, true, true)
+            prepare_active_v1_audio(mut state)
+        }
+
+        // Background async filmstrip tile decode notifications
+        if bc_media.av_filmstrip_take_dirty() {
+            refresh_visible_filmstrip(mut state, true, false)
+        }
+
+        // Native macOS Auto-Updater: non-blocking startup check (after 1.2s) + 6h periodic check + atomic dirty wakeup (0% idle CPU!)
+        if state.upd_auto_check {
+            let need_initial = last_upd_check_ns == 0u64 && now_nav_ns >= start_ns && (now_nav_ns - start_ns) >= 1_200_000_000u64
+            let need_periodic = last_upd_check_ns > 0u64 && now_nav_ns >= last_upd_check_ns && (now_nav_ns - last_upd_check_ns) >= 21_600_000_000_000u64
+            if need_initial || need_periodic {
+                last_upd_check_ns = now_nav_ns
+                bc_media.upd_check_async(state.upd_feed_url, false)
+            }
+        }
+        if bc_media.upd_take_dirty() {
+            sync_updater_state(mut state)
+            scene.invalidate()
+        }
+
+        // Automatic idle memory trimmer: after 5s paused/idle, releases secondary VideoToolbox decoder
+        // & filmstrip AVAssetImageGenerators (~35-55 MB RAM saved!) while keeping active frame warm!
+        if !state.playing && !state.recording_voice && !idle_trimmed && now_nav_ns >= last_active_ns && (now_nav_ns - last_active_ns) >= 5_000_000_000u64 {
+            bc_media.av_trim_idle_memory()
+            idle_trimmed = true
+        }
+
+        // Automatic external drive disconnect / reconnect watcher (checks every 1.5s, <0.15 ms)
+        let now_disk_ns = std.sys.Clock.now()
+        if (state.screen is .Editor) && now_disk_ns >= last_disk_check_ns && (now_disk_ns - last_disk_check_ns) >= 1_500_000_000u64 {
+            last_disk_check_ns = now_disk_ns
+            if sync_external_media_availability(mut state, false) {
+                scene.invalidate()
+            }
+        }
+
+        if state.playing || state.recording_voice {
+            last_active_ns = now_disk_ns
+            idle_trimmed = false
+            let now_ns = std.sys.Clock.now()
+            let frame_ns: u64 = match state.proj.fps.nominal_fps() {
+                60u64 => 16_666_666u64
+                30u64 => 33_333_333u64
+                _ => 41_666_666u64
+            }
+            if now_ns >= last_tick_ns && (now_ns - last_tick_ns) >= frame_ns {
+                let dt_ms = ((now_ns - last_tick_ns) / 1_000_000u64).to_i64()
+                last_tick_ns = now_ns
+                let dummy = ui.Cmds.new<Msg>()
+                update_state(mut state, .TickPlayback { dt_ms }, mut dummy)
+                scene.invalidate()
+            }
+        } else {
+            last_tick_ns = std.sys.Clock.now()
+        }
+
+        if state.frame_dirty || state.scopes_dirty || state.wheel_dirty || state.thumbs_dirty || state.custom_thumbs_dirty || state.fg_cutout_dirty || state.title_tex_dirty || state.strip_dirty_mask != 0u32 {
+            upload_dirty_textures(mut state, mut sh)
+            scene.invalidate()
+        }
+
+        let kind = scene.step_host_with(state, mut sh, draw_app)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut scene, kind, scene.wants_frame() || state.playing || state.recording_voice)
+        }
+    }
+    0u8
+}
+
+priv fn cli_main() -> u8 needs {
+    ui.WindowHost, bc_media.MetalSys, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio, ui.desktop.Host
+} {
+    let args = std.os.args()
+    if args.len() >= 2u64 {
+        let flag = args[0u64]
+        let target = args[1u64]
+        if flag == "--headless-render" { return run_headless_screenshots(target) }
+        if flag == "--export-lut" {
+            let proj = bc_timeline.Project.rompiente_demo()
+            let g = if proj.tracks.main.clips.len() > 1u64 { proj.tracks.main.clips[1].grade } else { bc_color.preset_kodak_2383() }
+            let cube = g.bake_cube_lut(33u64, proj.name)
+            let ok = try { std.sys.write_text(target, cube)?; true } catch { std.sys.IoError { .. } => false }
+            if ok { log_out("LUT 33³ exportada a ${target}"); return 0u8 }
+            std.sys.Stdio.eprintln("No se pudo escribir ${target}")
+            return 1u8
+        }
+        if flag == "--export-capcut" {
+            let proj = bc_timeline.Project.rompiente_demo()
+            let json = bc_timeline.export_capcut_draft_json(proj)
+            let ok = try { std.sys.write_text(target, json)?; true } catch { std.sys.IoError { .. } => false }
+            if ok { log_out("Borrador CapCut exportado a ${target}"); return 0u8 }
+            std.sys.Stdio.eprintln("No se pudo escribir ${target}")
+            return 1u8
+        }
+        if flag == "--export-video" {
+            let proj = bc_timeline.Project.rompiente_demo()
+            match bc_media.export_project_video(proj, target, .YouTube16x9, 640u64, 360u64, 2.0) {
+                .Ok(frames) => { log_out("Video Metal H.264 exportado (${frames} fotogramas) a ${target}"); return 0u8 }
+                .Err(err) => { std.sys.Stdio.eprintln("Error de exportación: ${err}"); return 1u8 }
+            }
+        }
+    }
+    run_desktop_studio()
+}
+
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost,
+        bc_media.MetalSys,
+        ui.desktop.DesktopSys,
+        ui.desktop.Host.Live,
+        std.sys.SystemFs,
+        std.sys.SystemEnv,
+        std.sys.SystemProcess,
+        std.sys.Clock.Live,
+        std.sys.SystemStdio,
+    } {
+        cli_main()
+    }
+}

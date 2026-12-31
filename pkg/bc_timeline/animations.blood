@@ -1,0 +1,270 @@
+/// 62 Real Live Procedural Clip Animations (22 Entrada + 20 Salida + 20 Combinado) for BloodCut.
+/// Replicates CapCut Desktop's full animation library (Básicos, Flash, Zoom, Movimiento, Giro, Glitch/3D)
+/// with real mathematical evaluation wired directly into `bc_media.composite_transformed_rgba8`!
+namespace bc_timeline
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum AnimGroup {
+    In
+    Out
+    Combo
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum AnimTag {
+    Basicos
+    Flash
+    Zoom
+    Movimiento
+    Giro
+    Glitch3D
+}
+
+pub fn AnimTag.label(t: AnimTag) -> str {
+    match t {
+        .Basicos => "Básicos"
+        .Flash => "Flash"
+        .Zoom => "Zoom"
+        .Movimiento => "Movimiento"
+        .Giro => "Giro"
+        .Glitch3D => "3D / Glitch"
+    }
+}
+
+@derive(Eq, Show)
+pub struct AnimMeta {
+    pub id: u8
+    pub name: str
+    pub group: AnimGroup
+    pub tag: AnimTag
+}
+
+/// Real-time evaluated animation modifier applied in the live compositor!
+@derive(Copy, Show)
+pub struct AnimSample {
+    pub dx_norm: f32 = 0.0         // horizontal shift (-1..+1 of frame width)
+    pub dy_norm: f32 = 0.0         // vertical shift (-1..+1 of frame height)
+    pub scale_x: f32 = 1.0         // X scale multiplier
+    pub scale_y: f32 = 1.0         // Y scale multiplier
+    pub rot_deg: f32 = 0.0         // rotation degrees offset
+    pub opacity_mul: f32 = 1.0     // alpha multiplier (0..1)
+    pub flash_white: f32 = 0.0     // bright flash exposure burst (0..1)
+    pub flash_black: f32 = 0.0     // black flash dip (0..1)
+    pub blur_amount: f32 = 0.0     // directional/zoom blur strength (0..1)
+    pub rgb_split: f32 = 0.0       // chromatic glitch RGB offset (0..1)
+    pub wipe_open: f32 = 1.0       // 0..1 reveal window (1 = full frame)
+    pub wipe_vertical: bool = false
+}
+
+pub fn AnimSample.identity() -> AnimSample { AnimSample {} }
+
+/// All 62 official BloodCut procedural animations (id 1..62; 0 = Ninguno).
+pub fn all_animations() -> Vec<AnimMeta> {
+    [
+        // --- ENTRADA (22: ids 1..22) ---
+        AnimMeta { id: 1u8,  name: "Aparición progresiva", group: .In, tag: .Basicos }
+        AnimMeta { id: 2u8,  name: "Zoom 1",               group: .In, tag: .Zoom }
+        AnimMeta { id: 3u8,  name: "Zoom 2",               group: .In, tag: .Zoom }
+        AnimMeta { id: 4u8,  name: "Alejamiento",          group: .In, tag: .Zoom }
+        AnimMeta { id: 5u8,  name: "Movimiento flash",     group: .In, tag: .Flash }
+        AnimMeta { id: 6u8,  name: "Flash rápido",         group: .In, tag: .Flash }
+        AnimMeta { id: 7u8,  name: "Estallido flash",      group: .In, tag: .Flash }
+        AnimMeta { id: 8u8,  name: "Flash temblor",        group: .In, tag: .Flash }
+        AnimMeta { id: 9u8,  name: "Golpe blanco",         group: .In, tag: .Flash }
+        AnimMeta { id: 10u8, name: "Destello leve",        group: .In, tag: .Flash }
+        AnimMeta { id: 11u8, name: "Desenfoque flash",     group: .In, tag: .Flash }
+        AnimMeta { id: 12u8, name: "Parpadeo blanco",      group: .In, tag: .Flash }
+        AnimMeta { id: 13u8, name: "Claridad flash",       group: .In, tag: .Flash }
+        AnimMeta { id: 14u8, name: "Flash choque",         group: .In, tag: .Flash }
+        AnimMeta { id: 15u8, name: "Deslizar arriba",      group: .In, tag: .Movimiento }
+        AnimMeta { id: 16u8, name: "Deslizar abajo",       group: .In, tag: .Movimiento }
+        AnimMeta { id: 17u8, name: "Deslizar izquierda",   group: .In, tag: .Movimiento }
+        AnimMeta { id: 18u8, name: "Deslizar derecha",     group: .In, tag: .Movimiento }
+        AnimMeta { id: 19u8, name: "Giro hacia arriba",    group: .In, tag: .Giro }
+        AnimMeta { id: 20u8, name: "Rotación angular",     group: .In, tag: .Giro }
+        AnimMeta { id: 21u8, name: "Clic para abrir",      group: .In, tag: .Glitch3D }
+        AnimMeta { id: 22u8, name: "Temblor glitch",       group: .In, tag: .Glitch3D }
+
+        // --- SALIDA (20: ids 23..42) ---
+        AnimMeta { id: 23u8, name: "Desaparición progresiva", group: .Out, tag: .Basicos }
+        AnimMeta { id: 24u8, name: "Alejar salida",        group: .Out, tag: .Zoom }
+        AnimMeta { id: 25u8, name: "Acercar salida",       group: .Out, tag: .Zoom }
+        AnimMeta { id: 26u8, name: "Flash salida",         group: .Out, tag: .Flash }
+        AnimMeta { id: 27u8, name: "Flash rápido salida",  group: .Out, tag: .Flash }
+        AnimMeta { id: 28u8, name: "Golpe negro",          group: .Out, tag: .Flash }
+        AnimMeta { id: 29u8, name: "Destello final",       group: .Out, tag: .Flash }
+        AnimMeta { id: 30u8, name: "Desenfoque salida",    group: .Out, tag: .Flash }
+        AnimMeta { id: 31u8, name: "Flash temblor salida", group: .Out, tag: .Flash }
+        AnimMeta { id: 32u8, name: "Deslizar arriba",      group: .Out, tag: .Movimiento }
+        AnimMeta { id: 33u8, name: "Deslizar abajo",       group: .Out, tag: .Movimiento }
+        AnimMeta { id: 34u8, name: "Deslizar izquierda",   group: .Out, tag: .Movimiento }
+        AnimMeta { id: 35u8, name: "Deslizar derecha",     group: .Out, tag: .Movimiento }
+        AnimMeta { id: 36u8, name: "Caída libre",          group: .Out, tag: .Movimiento }
+        AnimMeta { id: 37u8, name: "Giro salida",          group: .Out, tag: .Giro }
+        AnimMeta { id: 38u8, name: "Volteo 3D salida",     group: .Out, tag: .Giro }
+        AnimMeta { id: 39u8, name: "Cerrar cortina",       group: .Out, tag: .Glitch3D }
+        AnimMeta { id: 40u8, name: "Página fundida",       group: .Out, tag: .Glitch3D }
+        AnimMeta { id: 41u8, name: "Glitch salida",        group: .Out, tag: .Glitch3D }
+        AnimMeta { id: 42u8, name: "Estallido salida",     group: .Out, tag: .Zoom }
+
+        // --- COMBINADO (20: ids 43..62) ---
+        AnimMeta { id: 43u8, name: "Péndulo 1",            group: .Combo, tag: .Movimiento }
+        AnimMeta { id: 44u8, name: "Péndulo 2",            group: .Combo, tag: .Movimiento }
+        AnimMeta { id: 45u8, name: "Rebote 1",             group: .Combo, tag: .Zoom }
+        AnimMeta { id: 46u8, name: "Rebote 2",             group: .Combo, tag: .Movimiento }
+        AnimMeta { id: 47u8, name: "Balanceo izquierda",   group: .Combo, tag: .Giro }
+        AnimMeta { id: 48u8, name: "Balanceo derecha",     group: .Combo, tag: .Giro }
+        AnimMeta { id: 49u8, name: "Zoom dinámico",        group: .Combo, tag: .Zoom }
+        AnimMeta { id: 50u8, name: "Latido",               group: .Combo, tag: .Zoom }
+        AnimMeta { id: 51u8, name: "Turbulencia",          group: .Combo, tag: .Movimiento }
+        AnimMeta { id: 52u8, name: "Temblor continuo",     group: .Combo, tag: .Glitch3D }
+        AnimMeta { id: 53u8, name: "Flash rítmico",        group: .Combo, tag: .Flash }
+        AnimMeta { id: 54u8, name: "Estrobo flash",        group: .Combo, tag: .Flash }
+        AnimMeta { id: 55u8, name: "Giro 360°",            group: .Combo, tag: .Giro }
+        AnimMeta { id: 56u8, name: "Volteo horizontal 3D", group: .Combo, tag: .Glitch3D }
+        AnimMeta { id: 57u8, name: "Volteo vertical 3D",   group: .Combo, tag: .Glitch3D }
+        AnimMeta { id: 58u8, name: "Distorsión RGB",       group: .Combo, tag: .Glitch3D }
+        AnimMeta { id: 59u8, name: "Tren de enfoque",      group: .Combo, tag: .Flash }
+        AnimMeta { id: 60u8, name: "Onda elástica",        group: .Combo, tag: .Zoom }
+        AnimMeta { id: 61u8, name: "Zoom y giro",          group: .Combo, tag: .Giro }
+        AnimMeta { id: 62u8, name: "Arcade 3D",            group: .Combo, tag: .Glitch3D }
+    ]
+}
+
+pub fn anim_name(id: u8) -> str {
+    if id == 0u8 { return "Ninguna" }
+    let all = all_animations()
+    for i in 0..all.len() {
+        if all[i].id == id { return all[i].name.clone() }
+    }
+    "Ninguna"
+}
+
+priv fn ease_out3(u: f32) -> f32 {
+    let r = 1.0 - std.f32.clamp(u, 0.0, 1.0)
+    1.0 - r * r * r
+}
+
+priv fn ease_in3(u: f32) -> f32 {
+    let c = std.f32.clamp(u, 0.0, 1.0)
+    c * c * c
+}
+
+priv fn ease_inout(u: f32) -> f32 {
+    let c = std.f32.clamp(u, 0.0, 1.0)
+    c * c * (3.0 - 2.0 * c)
+}
+
+/// Evaluates one animation ID at normalized progress `u` in `[0, 1]`.
+pub fn eval_animation_id(id: u8, u_raw: f32) -> AnimSample {
+    if id == 0u8 { return AnimSample.identity() }
+    let u = std.f32.clamp(u_raw, 0.0, 1.0)
+    let e = ease_out3(u)
+    let ei = ease_in3(u)
+    let inv = 1.0 - e
+    let tau: f32 = 6.2831853
+    let out = AnimSample.identity()
+
+    match id {
+        // --- ENTRADA (1..22) ---
+        1u8  => { out.opacity_mul = e }
+        2u8  => { let s = 0.55 + 0.45 * e; out.scale_x = s; out.scale_y = s; out.opacity_mul = std.f32.min(u * 3.0, 1.0) }
+        3u8  => { let s = 1.48 - 0.48 * e; out.scale_x = s; out.scale_y = s; out.opacity_mul = std.f32.min(u * 2.5, 1.0) }
+        4u8  => { let s = 1.80 - 0.80 * e; out.scale_x = s; out.scale_y = s }
+        5u8  => { out.dx_norm = -0.35 * inv; out.flash_white = inv * inv * 0.85; out.blur_amount = inv * 0.7 }
+        6u8  => { let p = std.f32.sin(u * 3.14159 * 3.0).abs(); out.flash_white = p * (1.0 - u) * 0.95 }
+        7u8  => { let s = 1.65 - 0.65 * e; out.scale_x = s; out.scale_y = s; out.flash_white = inv * 0.95; out.blur_amount = inv * 0.6 }
+        8u8  => { out.dx_norm = std.f32.sin(u * 42.0) * inv * 0.06; out.dy_norm = std.f32.cos(u * 35.0) * inv * 0.04; out.flash_white = inv * 0.8 }
+        9u8  => { let s = 1.25 - 0.25 * e; out.scale_x = s; out.scale_y = s; out.flash_white = if u < 0.28 { 1.0 - u / 0.28 } else { 0.0 } }
+        10u8 => { out.flash_white = std.f32.sin(u * 3.14159) * 0.42; out.opacity_mul = e }
+        11u8 => { out.blur_amount = inv * 0.9; out.flash_white = inv * 0.55; out.opacity_mul = std.f32.min(u * 2.5, 1.0) }
+        12u8 => { let st = std.f32.sin(u * tau * 3.0); out.flash_white = if st > 0.2 { (1.0 - u) * 0.9 } else { 0.0 } }
+        13u8 => { out.flash_white = (1.0 - ease_inout(u)) * 0.98 }
+        14u8 => { let s = 1.38 - 0.38 * e; out.scale_x = s; out.scale_y = s; out.dx_norm = std.f32.sin(u * 50.0) * inv * 0.08; out.flash_white = inv * 0.9; out.rgb_split = inv * 0.5 }
+        15u8 => { out.dy_norm = 0.85 * inv; out.opacity_mul = std.f32.min(u * 4.0, 1.0) }
+        16u8 => { out.dy_norm = -0.85 * inv; out.opacity_mul = std.f32.min(u * 4.0, 1.0) }
+        17u8 => { out.dx_norm = 0.95 * inv; out.blur_amount = inv * 0.4 }
+        18u8 => { out.dx_norm = -0.95 * inv; out.blur_amount = inv * 0.4 }
+        19u8 => { out.rot_deg = -36.0 * inv; out.dy_norm = 0.35 * inv; let s = 0.72 + 0.28 * e; out.scale_x = s; out.scale_y = s }
+        20u8 => { out.rot_deg = 90.0 * inv; let s = 0.40 + 0.60 * e; out.scale_x = s; out.scale_y = s; out.opacity_mul = e }
+        21u8 => { out.wipe_open = e; out.wipe_vertical = true; out.flash_white = inv * 0.35 }
+        22u8 => { out.rgb_split = inv * 0.9; out.dx_norm = std.f32.sin(u * 60.0) * inv * 0.05; out.opacity_mul = std.f32.min(u * 3.0, 1.0) }
+
+        // --- SALIDA (23..42) ---
+        23u8 => { out.opacity_mul = 1.0 - ei }
+        24u8 => { let s = 1.0 - 0.55 * ei; out.scale_x = s; out.scale_y = s; out.opacity_mul = 1.0 - ei }
+        25u8 => { let s = 1.0 + 0.85 * ei; out.scale_x = s; out.scale_y = s; out.opacity_mul = 1.0 - ei; out.blur_amount = ei * 0.5 }
+        26u8 => { out.flash_white = ei * 0.95; out.opacity_mul = 1.0 - ei * 0.4 }
+        27u8 => { let p = std.f32.sin(u * 3.14159 * 3.0).abs(); out.flash_white = p * u * 0.95; out.opacity_mul = 1.0 - ei * 0.7 }
+        28u8 => { out.flash_black = ei; let s = 1.0 + 0.18 * ei; out.scale_x = s; out.scale_y = s }
+        29u8 => { out.flash_white = std.f32.sin(u * 3.14159) * 0.55; out.opacity_mul = 1.0 - ei }
+        30u8 => { out.blur_amount = ei * 0.9; out.opacity_mul = 1.0 - ei }
+        31u8 => { out.dx_norm = std.f32.sin(u * 45.0) * ei * 0.06; out.flash_white = ei * 0.9; out.opacity_mul = 1.0 - ei * 0.5 }
+        32u8 => { out.dy_norm = -0.95 * ei; out.opacity_mul = 1.0 - ei * 0.5 }
+        33u8 => { out.dy_norm = 0.95 * ei; out.opacity_mul = 1.0 - ei * 0.5 }
+        34u8 => { out.dx_norm = -0.95 * ei; out.blur_amount = ei * 0.4 }
+        35u8 => { out.dx_norm = 0.95 * ei; out.blur_amount = ei * 0.4 }
+        36u8 => { out.dy_norm = 1.05 * ei; out.rot_deg = 22.0 * ei; out.opacity_mul = 1.0 - ei * 0.4 }
+        37u8 => { out.rot_deg = 75.0 * ei; let s = 1.0 - 0.65 * ei; out.scale_x = s; out.scale_y = s; out.opacity_mul = 1.0 - ei }
+        38u8 => { out.scale_x = std.f32.max(1.0 - ei, 0.04); out.opacity_mul = 1.0 - ei * 0.8 }
+        39u8 => { out.wipe_open = 1.0 - ei; out.wipe_vertical = false }
+        40u8 => { out.dx_norm = -0.45 * ei; out.scale_x = std.f32.max(1.0 - 0.5 * ei, 0.1); out.opacity_mul = 1.0 - ei }
+        41u8 => { out.rgb_split = ei * 0.95; out.dx_norm = std.f32.sin(u * 55.0) * ei * 0.07; out.opacity_mul = 1.0 - ei * 0.85 }
+        42u8 => { let s = 1.0 + 1.15 * ei; out.scale_x = s; out.scale_y = s; out.flash_white = ei * 0.85; out.opacity_mul = 1.0 - ei }
+
+        // --- COMBINADO (43..62) ---
+        43u8 => { out.rot_deg = std.f32.sin(u * tau) * 14.0; let s = 1.12; out.scale_x = s; out.scale_y = s }
+        44u8 => { out.rot_deg = std.f32.sin(u * tau * 2.0) * 18.0; let s = 1.18 + 0.08 * std.f32.cos(u * tau); out.scale_x = s; out.scale_y = s }
+        45u8 => { let b = 1.0 + 0.24 * std.f32.sin(u * tau * 2.0).abs(); out.scale_x = b; out.scale_y = b }
+        46u8 => { out.dy_norm = -0.14 * std.f32.sin(u * tau * 2.0).abs() }
+        47u8 => { out.rot_deg = -10.0 * std.f32.sin(u * tau); out.dx_norm = -0.05 * std.f32.sin(u * tau); out.scale_x = 1.12; out.scale_y = 1.12 }
+        48u8 => { out.rot_deg = 10.0 * std.f32.sin(u * tau); out.dx_norm = 0.05 * std.f32.sin(u * tau); out.scale_x = 1.12; out.scale_y = 1.12 }
+        49u8 => { let s = 1.0 + 0.28 * std.f32.sin(u * 3.14159); out.scale_x = s; out.scale_y = s }
+        50u8 => {
+            let p1 = std.f32.exp(-((u - 0.22) * 11.0) * ((u - 0.22) * 11.0))
+            let p2 = std.f32.exp(-((u - 0.42) * 13.0) * ((u - 0.42) * 13.0))
+            let s = 1.0 + 0.22 * p1 + 0.14 * p2
+            out.scale_x = s; out.scale_y = s
+        }
+        51u8 => { out.dx_norm = std.f32.sin(u * tau * 2.0) * 0.035; out.dy_norm = std.f32.cos(u * tau * 3.0) * 0.025; out.rot_deg = std.f32.sin(u * tau * 1.5) * 2.5; out.scale_x = 1.08; out.scale_y = 1.08 }
+        52u8 => { out.dx_norm = std.f32.sin(u * 48.0) * 0.04; out.dy_norm = std.f32.cos(u * 39.0) * 0.03; out.scale_x = 1.08; out.scale_y = 1.08 }
+        53u8 => { let p = std.f32.sin(u * 3.14159 * 4.0).abs(); out.flash_white = p * p * p * 0.72 }
+        54u8 => { let p = std.f32.sin(u * 3.14159 * 8.0); out.flash_white = if p > 0.35 { 0.88 } else { 0.0 }; out.flash_black = if p < -0.55 { 0.75 } else { 0.0 } }
+        55u8 => { out.rot_deg = u * 360.0 }
+        56u8 => { out.scale_x = std.f32.max(std.f32.cos(u * tau).abs(), 0.05) }
+        57u8 => { out.scale_y = std.f32.max(std.f32.cos(u * tau).abs(), 0.05) }
+        58u8 => { out.rgb_split = 0.25 + 0.65 * std.f32.sin(u * tau * 3.0).abs() }
+        59u8 => { out.blur_amount = std.f32.sin(u * 3.14159 * 2.0).abs() * 0.75 }
+        60u8 => { let s = std.f32.sin(u * tau * 2.0) * 0.16; out.scale_x = 1.0 + s; out.scale_y = 1.0 - s }
+        61u8 => { let s = 1.0 + 0.32 * std.f32.sin(u * 3.14159); out.scale_x = s; out.scale_y = s; out.rot_deg = std.f32.sin(u * tau) * 18.0 }
+        _    => { let step = std.f32.floor(u * 6.0) / 6.0; out.rot_deg = (step - 0.5) * 14.0; out.rgb_split = 0.45; out.scale_x = 1.08; out.scale_y = 1.08 }
+    }
+    out
+}
+
+/// Evaluates a clip's active Entrada / Salida / Combinado animations at timeline time `timeline_t`.
+pub fn eval_clip_animations(clip: Clip, timeline_t: bc_time.Time) -> AnimSample {
+    let dur_ms = std.num.max<i64>(clip.range.duration.to_ms(), 100)
+    let local_ms = std.num.clamp<i64>(timeline_t.sub(clip.range.start).to_ms(), 0, dur_ms)
+
+    if clip.anim_combo > 0u8 {
+        let period = std.num.max<i64>(clip.anim_combo_ms, 200)
+        let u = (local_ms % period).to_f32() / period.to_f32()
+        return eval_animation_id(clip.anim_combo, u)
+    }
+    if clip.anim_in > 0u8 {
+        let in_ms = std.num.clamp<i64>(clip.anim_in_ms, 100, dur_ms)
+        if local_ms < in_ms {
+            return eval_animation_id(clip.anim_in, local_ms.to_f32() / in_ms.to_f32())
+        }
+    }
+    if clip.anim_out > 0u8 {
+        let out_ms = std.num.clamp<i64>(clip.anim_out_ms, 100, dur_ms)
+        let rem_ms = dur_ms - local_ms
+        if rem_ms < out_ms {
+            let u = (out_ms - rem_ms).to_f32() / out_ms.to_f32()
+            return eval_animation_id(clip.anim_out, u)
+        }
+    }
+    AnimSample.identity()
+}

@@ -1,0 +1,423 @@
+/// Custom YRGB Spline Curves (Fritsch-Butland Hermite + Rec.709 Luma Lock),
+/// all 6 DaVinci Resolve HSL Curves (Hue-vs-Hue/Sat/Lum, Lum-vs-Sat, Sat-vs-Sat, Sat-vs-Lum),
+/// Soft Clip, CapCut 8-Band Trapezoidal HSL, and DaVinci ColorSlice 7-Vector Subtractive Density.
+namespace bc_color
+
+/// One 2D control knot on a curve (`x` in `[0, 1]`, `y` in `[0, 1]`, neutral baseline `y = 0.5` for HSL curves).
+@derive(Copy, Eq, Show, std.Json)
+pub struct CurvePt {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+pub fn CurvePt.new(x: f32, y: f32) -> CurvePt { CurvePt { x, y } }
+
+/// Evaluates a sorted array of CurvePts with shape-preserving Fritsch-Butland cubic Hermite interpolation.
+pub fn sample_hermite_knots(pts: [CurvePt], x_in: f32) -> f32 {
+    let n = pts.len()
+    if n == 0u64 { return x_in }
+    if n == 1u64 { return pts[0].y }
+    let x = std.f32.clamp(x_in, 0.0, 1.0)
+    if x <= pts[0].x { return pts[0].y }
+    if x >= pts[n - 1u64].x { return pts[n - 1u64].y }
+
+    // Find containing segment [i, i+1]
+    let seg: u64 = 0u64
+    let i: u64 = 0u64
+    while i + 1u64 < n {
+        if x <= pts[i + 1u64].x {
+            seg = i
+            break
+        }
+        i += 1u64
+    }
+
+    let x0 = pts[seg].x.to_f64()
+    let y0 = pts[seg].y.to_f64()
+    let x1 = pts[seg + 1u64].x.to_f64()
+    let y1 = pts[seg + 1u64].y.to_f64()
+    let dx = x1 - x0
+    if dx < 1e-6 { return y0.to_f32() }
+    let d_curr = (y1 - y0) / dx
+
+    // Monotone Fritsch-Butland tangent at left endpoint `seg`
+    let m0 = if seg == 0u64 {
+        d_curr
+    } else {
+        let dx_p = x0 - pts[seg - 1u64].x.to_f64()
+        let d_prev = if dx_p > 1e-6 { (y0 - pts[seg - 1u64].y.to_f64()) / dx_p } else { d_curr }
+        if d_prev * d_curr <= 0.0 { 0.0 }
+        else { (2.0 * d_prev * d_curr) / (d_prev + d_curr) }
+    }
+    // Monotone Fritsch-Butland tangent at right endpoint `seg + 1`
+    let m1 = if seg + 2u64 >= n {
+        d_curr
+    } else {
+        let dx_n = pts[seg + 2u64].x.to_f64() - x1
+        let d_next = if dx_n > 1e-6 { (pts[seg + 2u64].y.to_f64() - y1) / dx_n } else { d_curr }
+        if d_curr * d_next <= 0.0 { 0.0 }
+        else { (2.0 * d_curr * d_next) / (d_curr + d_next) }
+    }
+
+    let t = (x.to_f64() - x0) / dx
+    let t2 = t * t
+    let t3 = t2 * t
+    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0
+    let h10 = t3 - 2.0 * t2 + t
+    let h01 = -2.0 * t3 + 3.0 * t2
+    let h11 = t3 - t2
+    (h00 * y0 + h10 * dx * m0 + h01 * y1 + h11 * dx * m1).to_f32()
+}
+
+/// Bakes a curve into a 256-entry 1D lookup table for O(1) per-pixel evaluation.
+pub fn bake_curve_lut256(pts: [CurvePt]) -> [f32; 256] {
+    let lut: [f32; 256] = [0.0; 256]
+    for i in 0..256u64 {
+        let x = i.to_f32() / 255.0
+        lut[i] = sample_hermite_knots(pts, x)
+    }
+    lut
+}
+
+@inline(always)
+pub fn sample_lut256(lut: [f32; 256], x_in: f32) -> f32 {
+    let x = std.f32.clamp(x_in, 0.0, 1.0) * 255.0
+    let i0 = x.to_u64()
+    if i0 >= 255u64 { return lut[255] }
+    let t = x - i0.to_f32()
+    lut[i0] * (1.0 - t) + lut[i0 + 1u64] * t
+}
+
+/// Custom YRGB Curves + all 6 DaVinci Resolve HSL Curves + Soft Clip.
+@derive(Eq, Show, std.Json)
+pub struct CurvesGrade {
+    pub y_pts: Vec<CurvePt> = []
+    pub r_pts: Vec<CurvePt> = []
+    pub g_pts: Vec<CurvePt> = []
+    pub b_pts: Vec<CurvePt> = []
+    pub luma_lock: bool = true
+    // 6 DaVinci Resolve HSL Curves (baseline y = 0.5 means neutral delta = 0)
+    pub hue_vs_hue: Vec<CurvePt> = []
+    pub hue_vs_sat: Vec<CurvePt> = []
+    pub hue_vs_lum: Vec<CurvePt> = []
+    pub lum_vs_sat: Vec<CurvePt> = []
+    pub sat_vs_sat: Vec<CurvePt> = []
+    pub sat_vs_lum: Vec<CurvePt> = []
+    // Soft Clip (DaVinci Resolve low/high knee)
+    pub soft_clip_low: f32 = 0.0
+    pub soft_clip_low_soft: f32 = 0.0
+    pub soft_clip_high: f32 = 1.0
+    pub soft_clip_high_soft: f32 = 0.0
+}
+
+pub fn CurvesGrade.neutral() -> CurvesGrade {
+    CurvesGrade {
+        y_pts: [CurvePt.new(0.0, 0.0), CurvePt.new(1.0, 1.0)]
+        r_pts: [CurvePt.new(0.0, 0.0), CurvePt.new(1.0, 1.0)]
+        g_pts: [CurvePt.new(0.0, 0.0), CurvePt.new(1.0, 1.0)]
+        b_pts: [CurvePt.new(0.0, 0.0), CurvePt.new(1.0, 1.0)]
+        luma_lock: true
+        hue_vs_hue: [CurvePt.new(0.0, 0.5), CurvePt.new(1.0, 0.5)]
+        hue_vs_sat: [CurvePt.new(0.0, 0.5), CurvePt.new(1.0, 0.5)]
+        hue_vs_lum: [CurvePt.new(0.0, 0.5), CurvePt.new(1.0, 0.5)]
+        lum_vs_sat: [CurvePt.new(0.0, 0.5), CurvePt.new(1.0, 0.5)]
+        sat_vs_sat: [CurvePt.new(0.0, 0.5), CurvePt.new(1.0, 0.5)]
+        sat_vs_lum: [CurvePt.new(0.0, 0.5), CurvePt.new(1.0, 0.5)]
+    }
+}
+
+priv fn is_identity_diagonal(pts: [CurvePt]) -> bool {
+    if pts.len() < 2u64 { return true }
+    for i in 0..pts.len() {
+        if (pts[i].y - pts[i].x).abs() > 1e-4 { return false }
+    }
+    true
+}
+
+priv fn is_flat_half(pts: [CurvePt]) -> bool {
+    for i in 0..pts.len() {
+        if (pts[i].y - 0.5).abs() > 1e-4 { return false }
+    }
+    true
+}
+
+/// Baked 1D LUT bundle for zero-alloc O(1) curve evaluation in hot pixel loops.
+@derive(Copy)
+pub struct CompiledCurves {
+    pub has_yrgb: bool
+    pub has_hsl: bool
+    pub has_soft_clip: bool
+    pub luma_lock: bool
+    pub y_lut: [f32; 256]
+    pub r_lut: [f32; 256]
+    pub g_lut: [f32; 256]
+    pub b_lut: [f32; 256]
+    pub hvh_lut: [f32; 256]
+    pub hvs_lut: [f32; 256]
+    pub hvl_lut: [f32; 256]
+    pub lvs_lut: [f32; 256]
+    pub svs_lut: [f32; 256]
+    pub svl_lut: [f32; 256]
+    pub sc_low: f32
+    pub sc_low_soft: f32
+    pub sc_high: f32
+    pub sc_high_soft: f32
+}
+
+pub fn CurvesGrade.compile(cg: CurvesGrade) -> CompiledCurves {
+    let has_y = !is_identity_diagonal(cg.y_pts.view_of())
+    let has_r = !is_identity_diagonal(cg.r_pts.view_of())
+    let has_g = !is_identity_diagonal(cg.g_pts.view_of())
+    let has_b = !is_identity_diagonal(cg.b_pts.view_of())
+    let has_yrgb = has_y || has_r || has_g || has_b
+
+    let has_hsl = !is_flat_half(cg.hue_vs_hue.view_of())
+        || !is_flat_half(cg.hue_vs_sat.view_of())
+        || !is_flat_half(cg.hue_vs_lum.view_of())
+        || !is_flat_half(cg.lum_vs_sat.view_of())
+        || !is_flat_half(cg.sat_vs_sat.view_of())
+        || !is_flat_half(cg.sat_vs_lum.view_of())
+
+    let has_soft_clip = cg.soft_clip_low > 1e-4 || cg.soft_clip_high < 0.9999
+        || cg.soft_clip_low_soft > 1e-4 || cg.soft_clip_high_soft > 1e-4
+
+    CompiledCurves {
+        has_yrgb
+        has_hsl
+        has_soft_clip
+        luma_lock: cg.luma_lock
+        y_lut: bake_curve_lut256(cg.y_pts.view_of())
+        r_lut: bake_curve_lut256(cg.r_pts.view_of())
+        g_lut: bake_curve_lut256(cg.g_pts.view_of())
+        b_lut: bake_curve_lut256(cg.b_pts.view_of())
+        hvh_lut: bake_curve_lut256(cg.hue_vs_hue.view_of())
+        hvs_lut: bake_curve_lut256(cg.hue_vs_sat.view_of())
+        hvl_lut: bake_curve_lut256(cg.hue_vs_lum.view_of())
+        lvs_lut: bake_curve_lut256(cg.lum_vs_sat.view_of())
+        svs_lut: bake_curve_lut256(cg.sat_vs_sat.view_of())
+        svl_lut: bake_curve_lut256(cg.sat_vs_lum.view_of())
+        sc_low: cg.soft_clip_low
+        sc_low_soft: cg.soft_clip_low_soft
+        sc_high: cg.soft_clip_high
+        sc_high_soft: cg.soft_clip_high_soft
+    }
+}
+
+priv fn soft_clip_scalar(x: f32, lo: f32, lo_soft: f32, hi: f32, hi_soft: f32) -> f32 {
+    let v = x
+    if hi < 1.0 || hi_soft > 1e-4 {
+        let knee = std.f32.max(hi - hi_soft, lo)
+        if v > knee {
+            if hi_soft <= 1e-4 {
+                v = hi
+            } else {
+                let d = v - knee
+                v = knee + hi_soft * (d / (d + hi_soft))
+            }
+        }
+    }
+    if lo > 0.0 || lo_soft > 1e-4 {
+        let knee = std.f32.min(lo + lo_soft, hi)
+        if v < knee {
+            if lo_soft <= 1e-4 {
+                v = lo
+            } else {
+                let d = knee - v
+                v = knee - lo_soft * (d / (d + lo_soft))
+            }
+        }
+    }
+    v
+}
+
+pub fn CompiledCurves.apply(cc: CompiledCurves, c_in: Vec3) -> Vec3 {
+    let c = c_in
+    // 1. Custom YRGB Curves with Rec.709 Luma Lock (CapCut/Resolve standard)
+    if cc.has_yrgb {
+        let y_src = luma_709(c)
+        let c_rgb = Vec3.new(
+            sample_lut256(cc.r_lut, c.r),
+            sample_lut256(cc.g_lut, c.g),
+            sample_lut256(cc.b_lut, c.b),
+        )
+        let y_target = sample_lut256(cc.y_lut, y_src)
+        if cc.luma_lock {
+            let y_after = luma_709(c_rgb)
+            let dy = (y_target - y_src) - (y_after - y_src)
+            c = Vec3.new(c_rgb.r + dy, c_rgb.g + dy, c_rgb.b + dy)
+        } else {
+            let dy = y_target - y_src
+            c = Vec3.new(c_rgb.r + dy, c_rgb.g + dy, c_rgb.b + dy)
+        }
+    }
+
+    // 2. All 6 DaVinci Resolve HSL Curves (evaluated off incoming H, S, L before mutation)
+    if cc.has_hsl {
+        let (h0, s0, l0) = rgb_to_hsl(c.clamp01())
+        let dh = (sample_lut256(cc.hvh_lut, h0) - 0.5) * 0.5 // +-90 degrees
+        let ms_h = sample_lut256(cc.hvs_lut, h0) * 2.0        // 0..2x sat
+        let dl_h = (sample_lut256(cc.hvl_lut, h0) - 0.5) * 0.5
+        let ms_l = sample_lut256(cc.lvs_lut, l0) * 2.0
+        let ms_s = sample_lut256(cc.svs_lut, s0) * 2.0
+        let dl_s = (sample_lut256(cc.svl_lut, s0) - 0.5) * 0.5
+        let h1 = h0 + dh
+        let s1 = std.f32.clamp(s0 * ms_h * ms_l * ms_s, 0.0, 1.0)
+        // Weight hue-vs-lum by chroma so neutral grays never shift
+        let l1 = std.f32.clamp(l0 + (dl_h + dl_s) * s0, 0.0, 1.0)
+        c = hsl_to_rgb(h1, s1, l1)
+    }
+
+    // 3. Soft Clip
+    if cc.has_soft_clip {
+        c = Vec3.new(
+            soft_clip_scalar(c.r, cc.sc_low, cc.sc_low_soft, cc.sc_high, cc.sc_high_soft),
+            soft_clip_scalar(c.g, cc.sc_low, cc.sc_low_soft, cc.sc_high, cc.sc_high_soft),
+            soft_clip_scalar(c.b, cc.sc_low, cc.sc_low_soft, cc.sc_high, cc.sc_high_soft),
+        )
+    }
+    c
+}
+
+// ============================================================================
+// CapCut 8-Band Trapezoidal HSL + DaVinci ColorSlice 7-Vector Subtractive Density
+// ============================================================================
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct HslBand {
+    pub hue: f32 = 0.0    // [-1, +1]
+    pub sat: f32 = 0.0    // [-1, +1]
+    pub lum: f32 = 0.0    // [-1, +1]
+}
+
+pub fn HslBand.is_neutral(b: HslBand) -> bool {
+    b.hue.abs() < 1e-4 && b.sat.abs() < 1e-4 && b.lum.abs() < 1e-4
+}
+
+/// CapCut 8-Band HSL Secondary Adjuster + DaVinci ColorSlice Subtractive Density.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Hsl8Grade {
+    pub red: HslBand = HslBand {}
+    pub orange: HslBand = HslBand {}
+    pub yellow: HslBand = HslBand {}
+    pub green: HslBand = HslBand {}
+    pub cyan: HslBand = HslBand {}
+    pub blue: HslBand = HslBand {}
+    pub purple: HslBand = HslBand {}
+    pub magenta: HslBand = HslBand {}
+    // DaVinci ColorSlice global subtractive density (deepens luminance proportional to chroma)
+    pub slice_density: f32 = 0.0   // [-1, +1]
+    pub slice_skin_sat: f32 = 0.0  // [-1, +1]
+    pub slice_skin_hue: f32 = 0.0  // [-1, +1]
+}
+
+pub fn Hsl8Grade.neutral() -> Hsl8Grade { Hsl8Grade {} }
+
+pub fn Hsl8Grade.band_at(h: Hsl8Grade, idx: u64) -> HslBand {
+    match idx {
+        0u64 => h.red
+        1u64 => h.orange
+        2u64 => h.yellow
+        3u64 => h.green
+        4u64 => h.cyan
+        5u64 => h.blue
+        6u64 => h.purple
+        _ => h.magenta
+    }
+}
+
+pub fn Hsl8Grade.set_band(mut h: Hsl8Grade, idx: u64, b: HslBand) {
+    match idx {
+        0u64 => h.red = b
+        1u64 => h.orange = b
+        2u64 => h.yellow = b
+        3u64 => h.green = b
+        4u64 => h.cyan = b
+        5u64 => h.blue = b
+        6u64 => h.purple = b
+        _ => h.magenta = b
+    }
+}
+
+pub fn Hsl8Grade.is_neutral(h: Hsl8Grade) -> bool {
+    if h.slice_density.abs() >= 1e-4 || h.slice_skin_sat.abs() >= 1e-4 || h.slice_skin_hue.abs() >= 1e-4 {
+        return false
+    }
+    h.red.is_neutral() && h.orange.is_neutral() && h.yellow.is_neutral() && h.green.is_neutral()
+        && h.cyan.is_neutral() && h.blue.is_neutral() && h.purple.is_neutral() && h.magenta.is_neutral()
+}
+
+@inline
+priv fn norm_deg360(d: f32) -> f32 {
+    d - 360.0 * std.f32.floor(d / 360.0)
+}
+
+/// Trapezoidal circular hue membership weight for `[ll, l, r, rr]` in degrees `[0, 360)`.
+@inline
+priv fn trap_hue_weight(deg: f32, ll: f32, l: f32, r: f32, rr: f32) -> f32 {
+    let h = norm_deg360(deg)
+    let d_ll_l = norm_deg360(l - ll)
+    let d_l_r = norm_deg360(r - l)
+    let d_r_rr = norm_deg360(rr - r)
+    let pos = norm_deg360(h - ll)
+    if pos <= d_ll_l {
+        if d_ll_l < 1e-4 { 1.0 } else { pos / d_ll_l }
+    } else if pos <= d_ll_l + d_l_r {
+        1.0
+    } else if pos <= d_ll_l + d_l_r + d_r_rr {
+        if d_r_rr < 1e-4 { 0.0 } else { 1.0 - (pos - d_ll_l - d_l_r) / d_r_rr }
+    } else {
+        0.0
+    }
+}
+
+pub fn Hsl8Grade.apply(g: Hsl8Grade, c: Vec3) -> Vec3 {
+    if g.is_neutral() { return c }
+    let (h0, s0, l0) = rgb_to_hsl(c.clamp01())
+    if s0 < 1e-4 { return c }
+    let deg = h0 * 360.0
+
+    let wins: [[f32; 4]; 8] = [
+        [315.0, 330.0, 5.0, 20.0],     // Red
+        [350.0, 20.0, 40.0, 60.0],     // Orange (skin protected)
+        [25.0, 50.0, 70.0, 90.0],      // Yellow
+        [50.0, 70.0, 160.0, 190.0],    // Green
+        [135.0, 165.0, 195.0, 225.0],  // Cyan
+        [145.0, 180.0, 235.0, 275.0],  // Blue
+        [235.0, 255.0, 315.0, 335.0],  // Purple
+        [255.0, 285.0, 335.0, 5.0],    // Magenta
+    ]
+    let h_scales: [f32; 8] = [0.25, 0.15, 0.30, 0.30, 0.40, 0.40, 0.40, 0.40]
+    let s_scales: [f32; 8] = [1.0, 1.0, 1.0, 1.1, 1.0, 1.2, 1.0, 1.0]
+    let l_divs: [f32; 8] = [2.7, 2.7, 2.7, 2.7, 2.2, 2.0, 2.7, 2.7]
+
+    let dh: f32 = 0.0
+    let ds: f32 = 0.0
+    let dl: f32 = 0.0
+    for i in 0..8u64 {
+        let band = g.band_at(i)
+        if !band.is_neutral() {
+            let w = trap_hue_weight(deg, wins[i][0], wins[i][1], wins[i][2], wins[i][3])
+            if w > 1e-4 {
+                dh += w * band.hue * h_scales[i] * 0.25
+                ds += w * band.sat * s_scales[i]
+                dl += w * band.lum / l_divs[i]
+            }
+        }
+    }
+
+    // DaVinci ColorSlice Skin vector (10°..45° skin-tone band)
+    if g.slice_skin_sat.abs() >= 1e-4 || g.slice_skin_hue.abs() >= 1e-4 {
+        let w_skin = trap_hue_weight(deg, 5.0, 18.0, 36.0, 52.0)
+        dh += w_skin * g.slice_skin_hue * 0.06
+        ds += w_skin * g.slice_skin_sat * 0.8
+    }
+
+    // Saturation-weighted lightness prevents neutrals from drifting (CapCut hsl_v1 formula)
+    let ratio = if l0 >= 0.5 { s0 } else { s0 * 2.0 * l0 }
+    let s1 = std.f32.clamp(s0 * (1.0 + ds), 0.0, 1.0)
+    let l_shift = if dl > 0.0 { dl * ratio * (1.15 - l0) * std.f32.max(1.0 - ds * 0.5, 0.2) } else { dl * ratio }
+    // DaVinci ColorSlice subtractive film-dye density (high saturation deepens luminance)
+    let density_drop = g.slice_density * s1 * s1 * 0.28 * (1.0 - (2.0 * l0 - 1.0).abs())
+    let l1 = std.f32.clamp(l0 + l_shift - density_drop, 0.0, 1.0)
+    hsl_to_rgb(h0 + dh, s1, l1)
+}

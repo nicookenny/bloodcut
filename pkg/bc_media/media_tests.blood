@@ -1,0 +1,200 @@
+namespace bc_media
+
+test "Apple Metal GPU compute grading matches pure-Blood CPU engine within tolerance" {
+    provide { MetalSys } {
+        let metal_ok = has_metal()
+        let name = metal_device_name()
+        assert !name.is_empty()
+
+        let w: u64 = 64u64
+        let h: u64 = 36u64
+        let src: Vec<u8> = []
+        render_synthetic_plate_rgba8(4u32, 0.5, w, h, mut src)
+        assert src.len() == w * h * 4u64
+
+        let g = bc_color.preset_kodak_2383()
+        let cpu_out: Vec<u8> = []
+        let gpu_out: Vec<u8> = []
+        let opts = bc_color.GradeFrameOpts { wipe_enabled: false, frame_index: 3u32 }
+        let _ = bc_color.grade_frame_rgba8(src.view_of(), w, h, g, opts, mut cpu_out)
+        let (stats, used_gpu) = grade_frame_metal_or_cpu(src.view_of(), w, h, g, opts, mut gpu_out)
+        if metal_ok { assert used_gpu }
+        assert stats.avg_luma > 0.05 && stats.avg_luma < 0.95
+        assert gpu_out.len() == cpu_out.len()
+
+        // Verify average per-channel agreement between Metal 17^3 tetrahedral LUT and direct 32-bit float CPU!
+        let diff_sum: u64 = 0u64
+        for i in 0..(w * h) {
+            let o = i * 4u64
+            let dr = (cpu_out[o].to_i64() - gpu_out[o].to_i64()).abs().to_u64()
+            let dg = (cpu_out[o + 1u64].to_i64() - gpu_out[o + 1u64].to_i64()).abs().to_u64()
+            let db = (cpu_out[o + 2u64].to_i64() - gpu_out[o + 2u64].to_i64()).abs().to_u64()
+            diff_sum += dr + dg + db
+        }
+        let mean_diff = diff_sum.to_f64() / (w * h * 3u64).to_f64()
+        assert mean_diff < 10.0
+    }
+}
+
+test "end-to-end FFmpeg H.264 export and AVFoundation hardware decode round-trip" {
+    provide { std.sys.Host, MetalSys } {
+        let dir = std.r#test.TempDir.with_prefix("bloodcut_export_")?
+        defer std.r#test.TempDir.close(move dir)?
+        let out_mp4 = dir.join("rompiente_test.mp4")?
+
+        let proj = bc_timeline.Project.rompiente_demo()
+        // Export 0.5 seconds (12 frames) at 320x180 H.264
+        let res = export_project_video(proj, out_mp4, .YouTube16x9, 320u64, 180u64, 0.5)
+        assert res is .Ok(_)
+        assert std.sys.Fs.exists(out_mp4)?
+
+        // Probe and decode frame 0 back through Apple AVFoundation / VideoToolbox!
+        let asset = import_media_asset(out_mp4, 99u64)
+        assert asset.width == 320u64
+        assert asset.height == 180u64
+        assert !asset.offline
+
+        let decoded: Vec<u8> = []
+        assert decode_asset_frame_rgba8(asset, bc_time.Time.from_ms(100), 160u64, 90u64, mut decoded)
+        assert decoded.len() == 160u64 * 90u64 * 4u64
+    }
+}
+
+test "all 7 artistic shaders, Apple Vision person segmentation, SRT/transcript, beats, auto-tone, color match and shot generator work" {
+    provide { std.sys.Host, MetalSys } {
+        let w: u64 = 64u64
+        let h: u64 = 36u64
+        let base: Vec<u8> = []
+        render_synthetic_plate_rgba8(2u32, 0.4, w, h, mut base)
+        assert base.len() == w * h * 4u64
+
+        // 1. All 7 artistic styles + 4 "A tu manera" palettes visibly alter pixels
+        for st in 1u8..12u8 {
+            let work = base.clone()
+            apply_artistic_style_rgba8(mut work, w, h, st, 0.9)
+            let diff: u64 = 0u64
+            for i in 0..(w * h * 4u64) {
+                if work[i] != base[i] { diff += 1u64 }
+            }
+            assert diff > 200u64
+        }
+
+        // 2. Real Apple Silicon Neural Engine VNGeneratePersonSegmentationRequest on real portrait photo!
+        let portrait: Vec<u8> = []
+        let portrait_p = if (std.sys.Fs.exists("assets/demo/scene_2.jpg") ?? false) {
+            "assets/demo/scene_2.jpg"
+        } else {
+            "../../assets/demo/scene_2.jpg"
+        }
+        let portrait_ok = decode_image_file_rgba8(
+            portrait_p,
+            160u64, 90u64, mut portrait,
+        )
+        assert portrait_ok && portrait.len() == 160u64 * 90u64 * 4u64
+        let alpha_mask: Vec<u8> = []
+        let seg_ok = extract_person_alpha_mask(.None, portrait.view_of(), 160u64, 90u64, mut alpha_mask)
+        assert seg_ok && alpha_mask.len() == 160u64 * 90u64
+        let fg_pixels: u64 = 0u64
+        for i in 0..alpha_mask.len() {
+            if alpha_mask[i] > 128u8 { fg_pixels += 1u64 }
+        }
+        assert fg_pixels > 500u64 && fg_pixels < (160u64 * 90u64 - 200u64)
+
+        let fg_cut: Vec<u8> = []
+        let comp = portrait.clone()
+        apply_person_bg_and_cutout(mut comp, alpha_mask.view_of(), 160u64, 90u64, 3u8, 0xc9262eu32, true, mut fg_cut)
+        assert fg_cut.len() == 160u64 * 90u64 * 4u64
+
+        // 3. SRT format/parse round-trip + transcript token silence extraction
+        let cues: Vec<bc_timeline.SubtitleCue> = [
+            bc_timeline.SubtitleCue { id: 1u64, start_ms: 1000, end_ms: 2600, text: "Bajo antes del sol." }
+            bc_timeline.SubtitleCue { id: 2u64, start_ms: 4200, end_ms: 6000, text: "El agua ordena todo." }
+        ]
+        let srt = format_cues_to_srt(cues.view_of())
+        let parsed = parse_srt_to_cues(srt)
+        assert parsed.len() == 2u64
+        assert parsed[0].start_ms == 1000 && parsed[1].end_ms == 6000
+        let toks = cues_to_transcript_tokens(parsed.view_of(), 0)
+        let sil_count: u64 = 0u64
+        for ti in 0..toks.len() { if toks[ti].is_silence { sil_count += 1u64 } }
+        assert toks.len() >= 8u64 && sil_count >= 1u64
+
+        // 4. Beat detector, Auto-Tone, Color Match, and Local Shot Generator PNG
+        let peaks: Vec<f32> = []
+        for i in 0..64u64 { peaks.push(if i % 8u64 == 4u64 { 0.88 } else { 0.18 }) }
+        let beats = detect_beats_from_peaks(peaks.view_of(), 0, 8000)
+        assert beats.len() >= 4u64
+
+        let (ae, ac, at, asat) = compute_auto_tone_deltas(base.view_of(), w, h)
+        assert ac >= 0.85 && asat > 1.0 && ae >= -1.2 && at >= -32.0
+
+        let ref_plate: Vec<u8> = []
+        render_synthetic_plate_rgba8(4u32, 0.2, w, h, mut ref_plate)
+        let (me, mc, mt, mtint, msat) = compute_color_match_deltas(base.view_of(), ref_plate.view_of(), w, h)
+        assert mc >= 0.72 && msat > 0.9 && me >= -1.5 && mt >= -60.0 && mtint >= -45.0
+
+        let dir = std.r#test.TempDir.with_prefix("bloodcut_ai_")?
+        defer std.r#test.TempDir.close(move dir)?
+        let shot_png = dir.join("generated_shot.png")?
+        assert generate_cinematic_shot_png("atardecer dorado en el mar", 3u64, shot_png)
+        assert std.sys.Fs.exists(shot_png)?
+
+        // 5. Real macOS CoreText System Font Catalog + Live Title Rasterizer
+        let fonts = system_font_families()
+        assert fonts.len() >= 40u64
+        let title_buf: Vec<u8> = []
+        let tp = bc_timeline.TitleParams { text: "ROMPIENTE", font_family: fonts[0].clone(), size_pt: 64.0, color_hex: 0xf3f1ecu32 }
+        assert render_title_coretext_rgba8(tp, 100.0, 320u64, 180u64, true, mut title_buf)
+        let lit_alpha: u64 = 0u64
+        for pi in 0..(320u64 * 180u64) { if title_buf[pi * 4u64 + 3u64] > 40u8 { lit_alpha += 1u64 } }
+        assert lit_alpha > 200u64
+
+        // 6. Custom AI Catalog Transitions & Styles render distinctly
+        let c_tr = bc_timeline.synthesize_transition_from_prompt("glitch rgb rapido", "Glitch Test", 10u8)
+        let tr_out: Vec<u8> = []
+        apply_transition_with_catalog_rgba8(base.view_of(), ref_plate.view_of(), w, h, 10u8, 0.5, [c_tr], mut tr_out)
+        assert tr_out.len() == w * h * 4u64
+
+        let c_st = bc_timeline.synthesize_style_from_prompt("vhs retro crt", "VHS Test", 20u8)
+        let st_work = base.clone()
+        apply_artistic_style_with_catalog_rgba8(mut st_work, w, h, 20u8, 0.9, [c_st])
+        let st_diff: u64 = 0u64
+        for i in 0..(w * h * 4u64) { if st_work[i] != base[i] { st_diff += 1u64 } }
+        assert st_diff > 200u64
+
+        // 7. Real FFmpeg Audio Listening: extract WAV + silencedetect + ebur128 + PCM envelope!
+        let wav_p = dir.join("listen_test.wav")?
+        assert extract_audio_segment_wav("", 0, 2000, wav_p)
+        assert std.sys.Fs.exists(wav_p)?
+        let (got_lufs, lufs_v, _) = measure_loudness_ebur128(wav_p)
+        assert got_lufs && lufs_v < 0.0 && lufs_v > -65.0
+        let rep = analyze_full_audio_for_agent(wav_p, 0, 2000, -35.0, 250, 200, peaks.view_of(), [])
+        assert !rep.envelope.is_empty() && !rep.beats_ms.is_empty()
+
+        // 8. ALL 24 built-in CapCut-class transitions & 24 video effects + Chroma/Relight/Beauty/Inpaint/Deflicker + Vision Face Detection + macOS TTS!
+        for tid in 1u8..25u8 {
+            let tout: Vec<u8> = []
+            apply_transition_with_catalog_rgba8(base.view_of(), ref_plate.view_of(), w, h, tid, 0.45, [], mut tout)
+            assert tout.len() == w * h * 4u64
+        }
+        for fid in 1u8..25u8 {
+            let fw = base.clone()
+            apply_video_effect_rgba8(mut fw, w, h, fid, 0.85, 3u32)
+            assert fw.len() == w * h * 4u64
+        }
+        let ai_tf = bc_timeline.Transform2D {
+            chroma_enabled: true, relight_mode: 3u8, relight_intensity: 0.65
+            beauty_smooth: 0.5, beauty_brighten: 0.25, inpaint_enabled: true, deflicker: true
+        }
+        let ai_work = portrait.clone()
+        apply_capcut_ai_fx_rgba8(mut ai_work, alpha_mask.view_of(), 160u64, 90u64, ai_tf, 2u32)
+        assert ai_work.len() == 160u64 * 90u64 * 4u64
+
+        let (vk, vx, vy, vw, vh) = detect_subject_box_vision(portrait.view_of(), 160u64, 90u64)
+        assert vk >= 1u32 && vx > 0.05 && vx < 0.95 && vy > 0.05 && vy < 0.95 && vw > 0.02 && vh > 0.02
+
+        let tts_m4a = dir.join("tts_test.m4a")?
+        assert generate_tts_voiceover_m4a("Prueba de voz local.", "Paulina", tts_m4a)
+        assert std.sys.Fs.exists(tts_m4a)?
+    }
+}

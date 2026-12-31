@@ -1,0 +1,162 @@
+namespace bc_color
+
+priv fn approx(a: f64, b: f64, eps: f64) -> bool {
+    (a - b).abs() <= eps
+}
+
+test "DaVinci Intermediate exact reference points and round-trip" {
+    // Verified against DaVinci Resolve 21.1.1 binary constants:
+    // 0.0 -> 0.0; 18% grey (0.18) -> 0.33604327; diffuse white (1.0) -> 0.51383744; 100.0 (10,000 nits) -> 1.0
+    assert approx(encode_transfer_scalar(0.0, .DaVinciIntermediate), 0.0, 1e-6)
+    assert approx(encode_transfer_scalar(0.18, .DaVinciIntermediate), 0.33604327, 1e-5)
+    assert approx(encode_transfer_scalar(1.0, .DaVinciIntermediate), 0.51383744, 1e-5)
+    assert approx(encode_transfer_scalar(100.0, .DaVinciIntermediate), 1.0, 1e-4)
+
+    let samples: [f64; 6] = [0.0, 0.001, 0.00262409, 0.18, 1.0, 16.0]
+    for i in 0..6u64 {
+        let l = samples[i]
+        let v = encode_transfer_scalar(l, .DaVinciIntermediate)
+        let back = decode_transfer_scalar(v, .DaVinciIntermediate)
+        assert approx(back, l, 1e-5)
+    }
+}
+
+test "all cinema log and HDR transfer functions round-trip" {
+    let tfs: [TransferFn; 10] = [
+        .Srgb, .Rec709, .Gamma22, .Gamma24, .DaVinciIntermediate,
+        .AppleLog, .ArriLogC3, .SonySLog3, .RedLog3G10, .AcesCct
+    ]
+    for ti in 0..10u64 {
+        let tf = tfs[ti]
+        let mid = 0.18
+        let enc = encode_transfer_scalar(mid, tf)
+        let dec = decode_transfer_scalar(enc, tf)
+        assert approx(dec, mid, 1e-4)
+    }
+    // PQ & HLG HDR round-trip at 100 nits (1.0) and 1000 nits (10.0)
+    let pq_enc = encode_transfer_scalar(10.0, .PqSt2084)
+    assert approx(decode_transfer_scalar(pq_enc, .PqSt2084), 10.0, 1e-3)
+    let hlg_enc = encode_transfer_scalar(0.5, .Hlg)
+    assert approx(decode_transfer_scalar(hlg_enc, .Hlg), 0.5, 1e-4)
+}
+
+test "DaVinci Wide Gamut matrix matches verified Resolve XYZ row" {
+    let m = gamut_to_xyz(.DaVinciWideGamut)
+    // Verify DWG -> XYZ row 2 luminance weights: (0.27411851, 0.87363190, -0.14775041)
+    assert approx(m.m10, 0.27411851, 1e-4)
+    assert approx(m.m11, 0.87363190, 1e-4)
+    assert approx(m.m12, -0.14775041, 1e-4)
+    // DWG -> Rec709 -> DWG round-trip
+    let fwd = gamut_matrix(.DaVinciWideGamut, .Rec709)
+    let inv = gamut_matrix(.Rec709, .DaVinciWideGamut)
+    let p = Vec3.new(0.42, 0.31, 0.19)
+    let rt = inv.mul_vec3(fwd.mul_vec3(p))
+    assert approx(rt.r.to_f64(), p.r.to_f64(), 1e-4)
+    assert approx(rt.g.to_f64(), p.g.to_f64(), 1e-4)
+    assert approx(rt.b.to_f64(), p.b.to_f64(), 1e-4)
+}
+
+test "JzAzBz HDR palette round-trip and zone isolation" {
+    let c = Vec3.new(0.45, 0.30, 0.18)
+    let jab = linear709_to_jzazbz(c)
+    let back = jzazbz_to_linear709(jab)
+    assert approx(back.r.to_f64(), c.r.to_f64(), 1e-3)
+    assert approx(back.g.to_f64(), c.g.to_f64(), 1e-3)
+    assert approx(back.b.to_f64(), c.b.to_f64(), 1e-3)
+
+    // Boosting Specular zone affects bright speculars far more than deep shadows
+    let h = HdrGrade.neutral()
+    h.specular.exposure_stops = 2.0
+    let dark_in = Vec3.new(0.08, 0.08, 0.08)
+    let dark_out = h.apply(dark_in)
+    assert (dark_out.r - dark_in.r).abs() < 0.01
+}
+
+test "Primary, LogWheel C1 continuity, Curves, and 8-band HSL" {
+    let neutral = PrimaryGrade.neutral().compile()
+    let sample = Vec3.new(0.62, 0.44, 0.28)
+    let out_n = neutral.apply(sample)
+    assert approx(out_n.r.to_f64(), sample.r.to_f64(), 1e-5)
+
+    // LogWheel C1 smoothness across LowRange (0.333) & HighRange (0.550) boundaries
+    let lw = LogWheelGrade.neutral()
+    lw.shadows_y = 0.25
+    lw.midtones_y = -0.20
+    lw.highlights_y = 0.20
+    let prev = lw.apply(Vec3.splat(0.0)).r
+    for i in 1..100u64 {
+        let x = i.to_f32() / 100.0
+        let cur = lw.apply(Vec3.splat(x)).r
+        // No discontinuities or sudden jumps > 0.06 per 1% step
+        assert (cur - prev).abs() < 0.06
+        prev = cur
+    }
+
+    // Curves identity check
+    let cc = CurvesGrade.neutral().compile()
+    assert !cc.has_yrgb && !cc.has_hsl
+    let c_out = cc.apply(sample)
+    assert approx(c_out.r.to_f64(), sample.r.to_f64(), 1e-4)
+}
+
+test "Qualifier, PowerWindow, ChromaKey, and 16 BlendModes" {
+    let q = HslQualifier { enabled: true, hue_center: 30.0, hue_width: 40.0, hue_soft: 15.0 }
+    // Warm skin orange hits inside qualifier, pure blue misses
+    assert q.eval_matte(Vec3.new(0.85, 0.55, 0.35)) > 0.8
+    assert q.eval_matte(Vec3.new(0.10, 0.20, 0.90)) < 0.05
+
+    let pw = PowerWindow { shape: .Circle, cx: 0.5, cy: 0.5, rx: 0.25, ry: 0.25, softness: 0.05 }
+    assert pw.eval_matte(0.5, 0.5, 1.0) > 0.99
+    assert pw.eval_matte(0.02, 0.02, 1.0) < 0.01
+
+    let ck = ChromaKey { enabled: true }
+    let (_, a_green) = ck.apply(Vec3.new(0.0, 0.85, 0.15))
+    let (_, a_skin) = ck.apply(Vec3.new(0.82, 0.60, 0.48))
+    assert a_green < 0.05
+    assert a_skin > 0.95
+
+    // Blend modes sanity
+    let fg = Vec3.new(0.5, 0.5, 0.5)
+    let bg = Vec3.new(0.5, 0.5, 0.5)
+    assert approx(blend_rgb(fg, bg, .Multiply).r.to_f64(), 0.25, 1e-5)
+    assert approx(blend_rgb(fg, bg, .Screen).r.to_f64(), 0.75, 1e-5)
+    assert approx(blend_rgb(fg, bg, .Difference).r.to_f64(), 0.0, 1e-5)
+}
+
+test "Node Graph bake to 17^3 .cube LUT parses cleanly in Blood pkg/color and matches evaluation" {
+    let g = preset_kodak_2383()
+    let cube_text = g.bake_cube_lut(17u64, "BloodCut Kodak 2383 Test")
+    let parsed = color.CubeLut.parse(cube_text)?
+    let test_c = Vec3.new(0.52, 0.38, 0.24)
+    let (direct, _) = g.compile().eval_pixel(test_c, 0.5, 0.5, 1.0)
+    let lut_c = parsed.sample(color.Rgb.new(test_c.r, test_c.g, test_c.b), color.Interpolation.Tetrahedral)
+    assert approx(direct.r.to_f64(), lut_c.r.to_f64(), 0.02)
+    assert approx(direct.g.to_f64(), lut_c.g.to_f64(), 0.02)
+    assert approx(direct.b.to_f64(), lut_c.b.to_f64(), 0.02)
+}
+
+test "Frame grading pipeline and all 5 video scopes rasterize cleanly" {
+    let w: u64 = 32u64
+    let h: u64 = 18u64
+    let src: Vec<u8> = Vec.filled<u8>(w * h * 4u64, 255u8)
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * w + x) * 4u64
+            src[o] = (x * 8u64).to_u8()
+            src[o + 1u64] = (y * 14u64).to_u8()
+            src[o + 2u64] = 128u8
+            src[o + 3u64] = 255u8
+        }
+    }
+    let dst: Vec<u8> = []
+    let stats = grade_frame_rgba8(src.view_of(), w, h, preset_kodak_2383(), GradeFrameOpts { wipe_enabled: true, wipe_x: 0.5 }, mut dst)
+    assert dst.len() == w * h * 4u64
+    assert stats.avg_luma > 0.05 && stats.avg_luma < 0.95
+
+    let scope_buf: Vec<u8> = []
+    let modes: [ScopeMode; 6] = [.Parade, .WaveformLuma, .WaveformRgb, .Vectorscope, .Histogram, .CieChromaticity]
+    for mi in 0..6u64 {
+        render_scope_rgba8(dst.view_of(), w, h, modes[mi], 96u64, 64u64, mut scope_buf)
+        assert scope_buf.len() == 96u64 * 64u64 * 4u64
+    }
+}

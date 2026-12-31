@@ -1,0 +1,1629 @@
+/// BloodCut 1:1 Top Bar & `Edición` Workspace matching `BloodCut completo/fuentes/app/Main.dc.html`:
+///   - 76 pt Vertical Left Icon Rail (`Media`, `Audio`, `Texto`, `Stickers`, `Subtítulos`, `Efectos`, `Plantillas`)
+///   - Complete Biblioteca (Media Proyecto/Fondos/Generar, List/Grid, Filter Popover, Grabar, Cortar por texto, Stickers, Plantillas)
+///   - Viewport w/ Title Behind Person (`SLOT_FG_CUTOUT`), Stickers, Interactive Crop (`Recortar el cuadro`), Guías & Offline Alert
+///   - Multi-Track Timeline w/ Contextual Actions, `Más acciones (⌘K)`, Live Mic Recording (`A4`), Beat Ticks,
+///     Sand `Portada` Flag, Expandable Keyframe Sub-Lanes (`Escala/Posición/Opacidad`), Dynamic `ST/S1/A4`,
+///     Full Multi-Selection (Marquee + Cmd/Shift+Click + Cmd+A + Group Drag) & Draggable 8 pt Resize Splitters!
+namespace bc_app
+
+/// Top Bar — macOS traffic-light safe inset (`left: 74.0`), Brand Symbol + Project Name | Workspace TextTabs | Undo/Redo + Exportar!
+pub fn draw_top_bar(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let bar_st = v.style(ui.Style { pad: ui.Insets { left: 74.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+    v.row("topbar", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
+        v.row("brand_left", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+            let sym_st = v.style(ui.Style { hover_bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(6.0, 4.0) })
+            v.row("go_hub", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 9.0, style: sym_st }) { mut v =>
+                v.on_click(.GoProjectsHub)
+                draw_brand_symbol(mut v, "logo_sym", 19.0, pal)
+                v.text("proj_name", s.proj.name, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+            }
+        }
+
+        v.row("ws_tabs", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 24.0 }) { mut v =>
+            bc_text_tab(mut v, "ws_edit", "Edición", s.workspace is .Edit, true, pal, .SetWorkspace { ws: .Edit })
+            bc_text_tab(mut v, "ws_color", "Color", s.workspace is .Color, true, pal, .SetWorkspace { ws: .Color })
+            bc_text_tab(mut v, "ws_audio", "Audio", s.workspace is .Audio, true, pal, .SetWorkspace { ws: .Audio })
+        }
+
+        v.row("top_right", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End, gap: 6.0 }) { mut v =>
+            if s.upd_status == 2u8 && s.upd_callout_dismissed && !s.upd_remote_ver.is_empty() {
+                bc_button_quiet(mut v, "upd_pill", "Actualizar a ${s.upd_remote_ver}", false, pal, .OpenUpdateModal)
+            }
+            if s.workspace is .Edit {
+                bc_icon_button(mut v, "undo_ic", .Deshacer, 16.0, false, !s.history.can_undo(), pal, .Undo)
+                bc_icon_button(mut v, "redo_ic", .Rehacer, 16.0, false, !s.history.can_redo(), pal, .Redo)
+                bc_icon_button(mut v, "prefs_ic", .Ajustes, 15.0, s.prefs_open, false, pal, .OpenPrefs)
+                v.spacer("tr_gap", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+            } else {
+                bc_icon_button(mut v, "prefs_ic", .Ajustes, 15.0, s.prefs_open, false, pal, .OpenPrefs)
+            }
+            bc_button_primary(mut v, "export_btn", "Exportar", pal, .OpenExportSheet)
+        }
+    }
+}
+
+pub fn draw_edit_workspace(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let win_w = std.f32.max(v.width(), 1020.0)
+    let win_h = std.f32.max(v.height(), 640.0)
+    let rail_w: f32 = 72.0
+    let lib_w = std.f32.clamp(s.lib_w, 224.0, std.f32.min(440.0, win_w * 0.34))
+    let insp_w = std.f32.clamp(s.insp_w, 248.0, std.f32.min(460.0, win_w * 0.35))
+    let tl_h = std.f32.clamp(s.timeline_h, 195.0, std.f32.min(450.0, win_h * 0.52))
+    let avail_vp_w = std.f32.max(win_w - 16.0 - rail_w - 8.0 - lib_w - insp_w - 16.0, 260.0)
+    let avail_vp_h = std.f32.max(win_h - 12.0 - 38.0 - 8.0 - tl_h - 8.0, 200.0)
+
+    v.col("edit_root", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        v.row("edit_top", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            draw_vertical_left_rail(s, rail_w, mut v, pal)
+            v.spacer("rail_sp", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+            draw_library_panel(s, lib_w, mut v, pal)
+            bc_v_splitter(mut v, "sp_lib", pal) { _, x => .Some(.ResizeLibPanel { w: x - rail_w - 20.0 }) }
+            draw_edit_viewport_panel(s, avail_vp_w, avail_vp_h, mut v, pal)
+            bc_v_splitter(mut v, "sp_insp", pal) { _, x => .Some(.ResizeInspPanel { w: (win_w - 12.0) - x }) }
+            draw_edit_inspector_panel(s, insp_w, mut v, pal)
+        }
+        bc_h_splitter(mut v, "sp_tl", pal) { _, y => .Some(.ResizeTimelinePanel { h: (win_h - 12.0) - y }) }
+        draw_timeline_panel(s, win_w, tl_h, mut v, pal)
+    }
+}
+
+/// 1:1 `72 pt` Vertical Left Icon Rail (`Media`, `Audio`, `Texto`, `Stickers`, `Subtítulos`, `Efectos`, `Plantillas`)!
+priv fn draw_vertical_left_rail(s: AppState, rail_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.xy(6.0, 10.0) })
+    v.col("left_rail", ui.Box { w: .Fixed { pt: rail_w }, h: .Fill, align: .Center, gap: 6.0, style: st }) { mut v =>
+        draw_rail_item("rl_med", .Media, "Media", s.lib_tab is .Media, mut v, pal, .SetLibTab { tab: .Media })
+        draw_rail_item("rl_aud", .Audio, "Audio", s.lib_tab is .Audio, mut v, pal, .SetLibTab { tab: .Audio })
+        draw_rail_item("rl_txt", .Texto, "Texto", s.lib_tab is .Text, mut v, pal, .SetLibTab { tab: .Text })
+        draw_rail_item("rl_stk", .Stickers, "Stickers", s.lib_tab is .Stickers, mut v, pal, .SetLibTab { tab: .Stickers })
+        draw_rail_item("rl_sub", .Subtitulos, "Subt.", s.lib_tab is .Captions, mut v, pal, .SetLibTab { tab: .Captions })
+        draw_rail_item("rl_fx", .Efectos, "Efectos", s.lib_tab is .Effects, mut v, pal, .SetLibTab { tab: .Effects })
+        draw_rail_item("rl_tpl", .Plantillas, "Plant.", s.lib_tab is .Templates, mut v, pal, .SetLibTab { tab: .Templates })
+    }
+}
+
+priv fn draw_rail_item(key: str, icon: BcIcon, label: str, active: bool, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let col = if active { pal.ink } else { pal.ink3 }
+    let bg = if active { pal.raised } else { ui.Color.clear() }
+    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(pal.raised), radius: 7.0, pad: ui.Insets.xy(4.0, 7.0) })
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center, gap: 4.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        draw_bc_icon(mut v, "ic", icon, 17.0, col, false)
+        v.text("lb", label, v.style(ui.Style { color: .Some(col), font: font_ruler() }))
+    }
+}
+
+/// Complete 1:1 Library Panel covering all 7 rail tabs (`Media`, `Audio`, `Texto`, `Stickers`, `Subtítulos/Transcripción`, `Efectos`, `Plantillas`).
+priv fn draw_library_panel(s: AppState, lib_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.all(12.0), clip_children: true })
+    let tile_w = std.f32.max((lib_w - 24.0 - 8.0) * 0.5, 76.0)
+
+    v.col("lib_panel", ui.Box { w: .Fixed { pt: lib_w }, h: .Fill, gap: 10.0, style: panel_st }) { mut v =>
+        match s.lib_tab {
+            .Media => draw_lib_media_pane(s, tile_w, mut v, pal)
+            .Audio => draw_lib_audio_pane(s, mut v, pal)
+            .Text => draw_lib_text_pane(mut v, pal)
+            .Stickers => draw_lib_stickers_pane(s, lib_w, mut v, pal)
+            .Captions => draw_lib_captions_pane(s, mut v, pal)
+            .Effects => draw_lib_effects_pane(s, mut v, pal)
+            .Templates => draw_lib_templates_pane(mut v, pal)
+        }
+    }
+}
+
+priv fn draw_lib_media_pane(s: AppState, tile_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    // Top row: `+ Importar` & `Grabar` (opens 3-card Grabar modal!)
+    v.row("med_acts", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        let imp_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0 })
+        v.row("import_btn", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, gap: 5.0, style: imp_st }) { mut v =>
+            v.on_click(.ImportMediaFiles)
+            draw_bc_icon(mut v, "imp_ic", .Agregar, 13.0, pal.ink, false)
+            v.text("imp_t", "Importar", v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+        }
+        v.row("rec_btn", ui.Box { w: .Fixed { pt: 88.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, gap: 5.0, style: imp_st }) { mut v =>
+            v.on_click(.OpenRecordModal)
+            draw_bc_icon(mut v, "rc_ic", .GrabarVoz, 13.0, pal.ink, false)
+            v.text("rc_t", "Grabar", v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+        }
+    }
+
+    // Sub-tabs: `Proyecto` | `Fondos` | `Generar`
+    v.row("med_sub", ui.Box { w: .Fill, h: .Hug, gap: 14.0 }) { mut v =>
+        bc_text_tab(mut v, "ms_0", "Proyecto", s.media_sub_tab == 0u8, false, pal, .SetMediaSubTab { tab: 0u8 })
+        bc_text_tab(mut v, "ms_1", "Fondos", s.media_sub_tab == 1u8, false, pal, .SetMediaSubTab { tab: 1u8 })
+        bc_text_tab(mut v, "ms_2", "Generar", s.media_sub_tab == 2u8, false, pal, .SetMediaSubTab { tab: 2u8 })
+    }
+
+    match s.media_sub_tab {
+        1u8 => {
+            // Fondos (6 official solid swatches + Barras SMPTE)
+            let bgs: [(u32, str); 6] = [
+                (0x0a0a0bu32, "Negro"), (0xf3f1ecu32, "Blanco"), (0xe12631u32, "Carmín"),
+                (0x0f3d39u32, "Verde agua"), (0x1e2633u32, "Azul noche"), (1u32, "Barras SMPTE"),
+            ]
+            v.scroll("bg_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                let ri: u64 = 0u64
+                while ri * 2u64 < 6u64 {
+                    v.row_ix(ri, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                        for ci in 0..2u64 {
+                            let (hex, nm) = bgs[ri * 2u64 + ci]
+                            let th_h = std.f32.round(tile_w * 9.0 / 16.0)
+                            v.col_ix(ci, ui.Box { w: .Fixed { pt: tile_w }, h: .Hug, gap: 4.0 }) { mut v =>
+                                v.on_click(.AddSolidBackground { hex, name: nm.clone() })
+                                if hex == 1u32 {
+                                    v.row("smpte", ui.Box { w: .Fixed { pt: tile_w }, h: .Fixed { pt: th_h }, style: v.style(ui.Style { radius: 6.0, clip_children: true }) }) { mut v =>
+                                        let cols: [u32; 6] = [0xc0c0c0u32, 0xc0c000u32, 0x00c0c0u32, 0x00c000u32, 0xc000c0u32, 0xc00000u32]
+                                        for k in 0..6u64 { v.rect("b_${k}", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(cols[k], 1.0)) }) }) }
+                                    }
+                                } else {
+                                    v.rect("sw", ui.Box { w: .Fixed { pt: tile_w }, h: .Fixed { pt: th_h }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(hex, 1.0)), border: .Some(pal.line), border_w: 1.0, radius: 6.0 }) })
+                                }
+                                v.text("n", nm, v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+                            }
+                        }
+                    }
+                    ri += 1u64
+                }
+            }
+        }
+        2u8 => {
+            // Generar una toma (REAL local cinematic generator -> saves PNG asset & appends to V1!)
+            v.col("gen_pane", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+                v.text("gh", "Describí la toma que necesitás", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                let fst = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.all(8.0), font: font_clip() })
+                v.field("gen_pr", "Ej: Ola al amanecer, noche lluvia, bosque niebla...", s.gen_prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 64.0 }, style: fst }, |move p| .SetGenPrompt { prompt: move p })
+                v.row("gen_dur", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("dl", "Duración", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                    v.row("db", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                        bc_button_quiet(mut v, "gd3", "3 s", s.gen_dur_sec == 3u8, pal, .SetGenDur { sec: 3u8 })
+                        bc_button_quiet(mut v, "gd5", "5 s", s.gen_dur_sec == 5u8, pal, .SetGenDur { sec: 5u8 })
+                        bc_button_quiet(mut v, "gd8", "8 s", s.gen_dur_sec == 8u8, pal, .SetGenDur { sec: 8u8 })
+                    }
+                }
+                bc_button_secondary(mut v, "gen_go", "Generar una toma", true, pal, .RunGenerateShot)
+                v.text("gnote", "Se guarda como PNG local en ~/.bloodcut/generated y entra a tu línea de tiempo.", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+            }
+        }
+        _ => {
+            // Proyecto Media Bin: Search + Filter/Sort toggle + Grid/List toggle!
+            v.row("med_bar", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 4.0 }) { mut v =>
+                let sr_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(7.0, 0.0) })
+                v.row("ms_box", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 5.0, style: sr_st }) { mut v =>
+                    draw_bc_icon(mut v, "ms_i", .Buscar, 12.0, pal.ink3, false)
+                    let fst = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(pal.ink), font: font_clip() })
+                    v.field("ms_f", "Buscar", s.media_search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 24.0 }, style: fst }, |move q| .SetMediaSearch { query: move q })
+                }
+                bc_icon_button(mut v, "m_flt", .Filtrar, 14.0, s.media_filter_open || s.media_filter_type > 0u8, false, pal, .ToggleMediaFilter)
+                bc_icon_button(mut v, "m_vw", if s.media_list_view { .VistaGrilla } else { .VistaLista }, 14.0, s.media_list_view, false, pal, .ToggleMediaListView)
+            }
+
+            // Inline Filtrar y ordenar popover (`BibFiltro.jpg`)
+            if s.media_filter_open {
+                let fp_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.all(8.0) })
+                v.col("flt_pop", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: fp_st }) { mut v =>
+                    v.text("ft_h", "Tipo", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    v.row("ft_r", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                        bc_button_quiet(mut v, "ft0", "Todo", s.media_filter_type == 0u8, pal, .SetMediaFilterType { kind: 0u8 })
+                        bc_button_quiet(mut v, "ft1", "Video", s.media_filter_type == 1u8, pal, .SetMediaFilterType { kind: 1u8 })
+                        bc_button_quiet(mut v, "ft2", "Foto", s.media_filter_type == 2u8, pal, .SetMediaFilterType { kind: 2u8 })
+                    }
+                    v.text("fo_h", "Orden", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    v.row("fo_r", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                        bc_button_quiet(mut v, "fo0", "Nombre", s.media_sort == 0u8, pal, .SetMediaSort { mode: 0u8 })
+                        bc_button_quiet(mut v, "fo1", "Duración", s.media_sort == 1u8, pal, .SetMediaSort { mode: 1u8 })
+                    }
+                }
+            }
+
+            let vis: Vec<u64> = []
+            for i in 0..s.proj.assets.len() {
+                let a = s.proj.assets[i]
+                if a.kind is .Audio { continue }
+                if s.media_filter_type == 1u8 && (a.kind is .Image) { continue }
+                if s.media_filter_type == 2u8 && !(a.kind is .Image) { continue }
+                if !contains_ci(a.name, s.media_search) { continue }
+                vis.push(i)
+            }
+            if vis.is_empty() {
+                v.col("med_empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+                    v.text("me_t", "Sin archivos todavía", v.style(ui.Style { color: .Some(pal.ink2), font: font_body_strong() }))
+                    v.text("me_s", "Importá videos o fotos para armar tu corte.", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                }
+            } else if s.media_list_view {
+                // List view (`BibLista.jpg`)
+                v.scroll("media_list_sc", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    for vi in 0..vis.len() {
+                        let a = s.proj.assets[vis[vi]]
+                        let aid = a.id
+                        let slot_num = thumb_slot_for_asset(s, a)
+                        let r_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0, pad: ui.Insets.xy(6.0, 5.0) })
+                        v.row_ix(vi, ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, gap: 8.0, style: r_st }) { mut v =>
+                            v.on_input { move e =>
+                                match e.kind {
+                                    .Down { button: .Right, .. } => .Send(.OpenMediaCtxMenu { asset_id: aid, x: e.rect.x + e.x, y: e.rect.y + e.y })
+                                    .Down { button: .Left, .. } => if a.offline { .Send(.ReconnectAsset { asset_id: aid }) } else { .Send(.AppendAsset { asset_id: aid }) }
+                                    _ => .Pass
+                                }
+                            }
+                            v.col("lth", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 28.0 }, style: v.style(ui.Style { radius: 4.0, clip_children: true }) }) { mut v =>
+                                v.image("im", ui.Size { w: 48.0, h: 28.0 }, ui.ImageId.external(ui.ExternalSlot { raw: slot_num }))
+                            }
+                            v.col("ltx", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                                v.text("n", a.name, v.style(ui.Style { color: .Some(if a.offline { pal.signal } else { pal.ink }), font: font_clip() }))
+                                let tag = if a.offline { "Sin conexión" } else if a.is_generated { "Generada" } else if a.is_proxy { "Liviana · ${fmt_sec(a.duration.to_ms())}" } else { fmt_sec(a.duration.to_ms()) }
+                                v.text("d", tag, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 2-Column Grid view
+                v.scroll("media_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                    let pair: u64 = 0u64
+                    while pair * 2u64 < vis.len() {
+                        let a_ix = vis[pair * 2u64]
+                        v.row_ix(pair, ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            draw_media_tile(s, s.proj.assets[a_ix], a_ix, tile_w, mut v, pal)
+                            if pair * 2u64 + 1u64 < vis.len() {
+                                let b_ix = vis[pair * 2u64 + 1u64]
+                                draw_media_tile(s, s.proj.assets[b_ix], b_ix, tile_w, mut v, pal)
+                            }
+                        }
+                        pair += 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_lib_audio_pane(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    v.row("au_sr_r", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0, style: v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) }) }) { mut v =>
+        draw_bc_icon(mut v, "as_i", .Buscar, 12.0, pal.ink3, false)
+        let fst = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(pal.ink), font: font_clip() })
+        v.field("as_f", "Buscar sonido...", s.audio_lib_search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 24.0 }, style: fst }, |move q| .SetAudioLibSearch { query: move q })
+    }
+    v.row("au_flt", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        bc_button_quiet(mut v, "af0", "Todo", s.audio_lib_filter == 0u8, pal, .SetAudioLibFilter { kind: 0u8 })
+        bc_button_quiet(mut v, "af1", "Música", s.audio_lib_filter == 1u8, pal, .SetAudioLibFilter { kind: 1u8 })
+        bc_button_quiet(mut v, "af2", "Voz", s.audio_lib_filter == 2u8, pal, .SetAudioLibFilter { kind: 2u8 })
+        bc_button_quiet(mut v, "af3", "Efectos", s.audio_lib_filter == 3u8, pal, .SetAudioLibFilter { kind: 3u8 })
+    }
+    bc_button_secondary(mut v, "au_rec", "Grabar voz en A4", true, pal, .OpenRecordModal)
+    // Native macOS Text-to-Speech (TTS) Voiceover Generator!
+    let tts_voices: [str; 4] = ["Paulina (ES)", "Mónica (ES)", "Samantha (EN)", "Luciana (PT)"]
+    let tts_box = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.all(8.0) })
+    v.col("tts_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: tts_box }) { mut v =>
+        v.row("tts_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("th", "Texto a voz", v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+            bc_button_quiet(mut v, "tts_v", tts_voices[(s.tts_voice_idx % 4u8).to_u64()], true, pal, .CycleTtsVoice)
+        }
+        let tf_st = v.style(ui.Style { bg: .Some(pal.surface), color: .Some(pal.ink), radius: 4.0, pad: ui.Insets.xy(6.0, 4.0), font: font_clip() })
+        v.field("tts_f", "Escribí la locución...", s.tts_text, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 24.0 }, style: tf_st }, |move tx| .SetTtsText { text: move tx })
+        bc_button_secondary(mut v, "tts_go", "Generar locución en A4", true, pal, .GenerateTtsVoiceover)
+    }
+    v.scroll("audio_lib", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        for i in 0..s.proj.assets.len() {
+            let a = s.proj.assets[i]
+            if !(a.kind is .Audio) || !contains_ci(a.name, s.audio_lib_search) { continue }
+            let row_st = v.style(ui.Style { bg: .Some(pal.track_audio), hover_bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(10.0, 8.0) })
+            v.row_ix(i, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                v.on_click(.AppendAsset { asset_id: a.id })
+                v.text("nm", a.name, v.style(ui.Style { color: .Some(pal.track_audio_ink), font: font_label() }))
+                v.text("dur", fmt_sec(a.duration.to_ms()), v.style(ui.Style { color: .Some(pal.track_audio_ink), font: font_ruler() }))
+            }
+        }
+    }
+}
+
+priv fn draw_lib_text_pane(mut v: ui.View<Msg>, pal: Palette) {
+    bc_button_secondary(mut v, "txt_add", "+ Sumar título", true, pal, .AddTitleOverlay { preset: 0u8 })
+    v.scroll("text_lib", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        let card_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0, pad: ui.Insets.all(12.0) })
+        v.col("tp_0", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }) { mut v =>
+            v.on_click(.AddTitleOverlay { preset: 0u8 })
+            v.text("t", "ROMPIENTE", v.style(ui.Style { color: .Some(pal.ink), font: ui.Font.sized(20.0, ui.FACE_BOLD) }))
+            v.text("s", "Título en cuadro · Anton", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        }
+        v.col("tp_1", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }) { mut v =>
+            v.on_click(.AddTitleOverlay { preset: 1u8 })
+            v.text("t", "MORA, 06:15", v.style(ui.Style { color: .Some(pal.ink), font: font_heading() }))
+            v.text("s", "Tercio inferior", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        }
+        v.col("tp_2", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }) { mut v =>
+            v.on_click(.AddTitleOverlay { preset: 2u8 })
+            v.text("t", "CAPÍTULO 01", v.style(ui.Style { color: .Some(pal.ink), font: ui.Font.sized(16.0, ui.FACE_BOLD) }))
+            v.text("s", "Subtítulo / Placa centrada", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        }
+        v.col("tp_3", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }) { mut v =>
+            v.on_click(.ApplyTitleTemplate { idx: 3u8 })
+            v.text("t", "CRÉDITO FINAL", v.style(ui.Style { color: .Some(pal.ink2), font: font_data() }))
+            v.text("s", "Crédito · JetBrains Mono", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        }
+    }
+}
+
+priv fn draw_lib_stickers_pane(s: AppState, lib_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let sw_hex: [u32; 5] = [0xf3f1ecu32, 0xd1bc8cu32, 0xe12631u32, 0x6fd9cau32, 0x141415u32]
+    v.row("stk_cols", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.text("l", "Color", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        for si in 0..5u64 {
+            let on = s.sticker_color == sw_hex[si]
+            let st = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(sw_hex[si], 1.0)), corners: .Circle
+                border: if on { .Some(pal.crimson) } else { .Some(pal.line) }, border_w: if on { 2.0 } else { 1.0 }
+            })
+            v.col_ix(si, ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, style: st }) { mut v =>
+                v.on_click(.SetStickerColor { hex: sw_hex[si] })
+            }
+        }
+    }
+    let cell_w = std.f32.max((lib_w - 24.0 - 12.0) / 3.0, 56.0)
+    let stk_ink = ui.Color.from_rgb(s.sticker_color, 1.0)
+    let need_contrast_well = (s.theme is .DraftingStock && s.sticker_color == 0xf3f1ecu32) || (s.theme is .Obsidian && s.sticker_color == 0x141415u32)
+    let well_bg = if s.theme is .DraftingStock { ui.Color.from_rgb(0x18181bu32, 1.0) } else { ui.Color.from_rgb(0xe8e6e1u32, 1.0) }
+    v.scroll("stk_grid", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        for r in 0..4u64 {
+            v.row_ix(r, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                for c in 0..3u64 {
+                    let sid = (r * 3u64 + c).to_u8()
+                    let nm = sticker_name(sid)
+                    let st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0, pad: ui.Insets.xy(4.0, 6.0) })
+                    v.col_ix(c, ui.Box { w: .Fixed { pt: cell_w }, h: .Fixed { pt: 64.0 }, align: .Center, justify: .Center, gap: 4.0, style: st }) { mut v =>
+                        v.on_click(.AddSticker { sticker_id: sid, name: nm.clone() })
+                        let icon_box_st = if need_contrast_well { v.style(ui.Style { bg: .Some(well_bg), radius: 5.0 }) } else { v.style(ui.Style {}) }
+                        v.col("icw_${sid}", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center, style: icon_box_st }) { mut v =>
+                            v.canvas("sk_${sid}", ui.Size { w: 24.0, h: 24.0 }) { mut cv, _ =>
+                                paint_sticker_graphic(mut cv, sid, 1.0, 1.0, 22.0, stk_ink)
+                            }
+                        }
+                        v.text("n", nm, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 `Subtítulos` & `Transcripción` ("Cortar por texto") Pane!
+priv fn draw_lib_captions_pane(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    v.row("cap_sub", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+        bc_text_tab(mut v, "cs_0", "Subtítulos", s.captions_sub_tab == 0u8, false, pal, .SetCaptionsSubTab { tab: 0u8 })
+        bc_text_tab(mut v, "cs_1", "Transcripción", s.captions_sub_tab == 1u8, false, pal, .SetCaptionsSubTab { tab: 1u8 })
+    }
+
+    if s.captions_sub_tab == 0u8 {
+        // Subtítulos (Language + Whisper Generate + A1 muted error + .srt IO + Editable cues!)
+        let lang_lbl = if s.proj.subtitle_lang == "en" { "Inglés" }
+                       else if s.proj.subtitle_lang == "pt" { "Portugués" }
+                       else if s.proj.subtitle_lang == "auto" { "Automático" } else { "Español" }
+        v.row("sub_lang_r", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("ll", "Idioma", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+            bc_button_quiet(mut v, "lc", lang_lbl, true, pal, .CycleSubtitleLang)
+        }
+        bc_button_secondary(mut v, "gen_subs", "Generar desde A1 (Whisper)", true, pal, .GenerateSubtitlesFromA1)
+
+        // Exact A1 muted error alert (`BibSubtitulosError.jpg`)!
+        if s.sub_a1_muted_err || (!s.proj.tracks.audio.is_empty() && s.proj.tracks.audio[0].muted) {
+            let err_st = v.style(ui.Style { bg: .Some(pal.raised), border: .Some(pal.signal), border_w: 1.0, radius: 6.0, pad: ui.Insets.all(10.0) })
+            v.col("a1_err", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: err_st }) { mut v =>
+                v.text("et", "No se pudo leer la voz porque A1 está silenciada.", v.style(ui.Style { color: .Some(pal.signal), font: font_clip() }))
+                bc_button_secondary(mut v, "a1_fix", "Activar A1 y generar", true, pal, .ActivateA1AndGenerateSubs)
+            }
+        }
+
+        v.row("srt_io", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            bc_button_quiet(mut v, "add_sub", "+ Línea", false, pal, .AddSubtitleCue)
+            bc_button_quiet(mut v, "imp_srt", "Importar .srt", false, pal, .ImportSrtFile)
+            bc_button_quiet(mut v, "exp_srt", ".srt", false, pal, .ExportSrtFile)
+        }
+
+        v.scroll("sub_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            for ci in 0..s.proj.subtitles.len() {
+                let cue = s.proj.subtitles[ci]
+                let cst = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.all(8.0) })
+                v.col_ix(ci, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: cst }) { mut v =>
+                    v.on_click(.SeekMs { ms: cue.start_ms + 200 })
+                    v.text("tc", "${fmt_short_tc(bc_time.Time.from_ms(cue.start_ms), s.proj.fps)} → ${fmt_short_tc(bc_time.Time.from_ms(cue.end_ms), s.proj.fps)}", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    let fld_st = v.style(ui.Style { bg: .Some(pal.surface), color: .Some(pal.ink), radius: 4.0, pad: ui.Insets.xy(6.0, 4.0), font: font_clip() })
+                    v.field("st_${ci}", "Subtítulo", cue.text, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 24.0 }, style: fld_st }, |move txt| .SetSubtitleText { cue_ix: ci, text: move txt })
+                }
+            }
+        }
+    } else {
+        // Transcripción — 1:1 "Cortar por texto" (`AccTranscripcion.jpg`)!
+        let struck_ms: i64 = 0
+        for i in 0..s.proj.transcript.len() {
+            if s.proj.transcript[i].struck { struck_ms += s.proj.transcript[i].end_ms - s.proj.transcript[i].start_ms }
+        }
+        v.text("tr_hint", "Tocá palabras o silencios para tacharlos y cortar video + audio juntos.", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+        v.row("tr_acts", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            bc_button_secondary(mut v, "tr_ms", "Silencios", true, pal, .ToggleMarkAllSilences)
+            if struck_ms > 0 {
+                bc_button_primary(mut v, "tr_cut", "Cortar ${fmt_sec(struck_ms)}", pal, .CutMarkedTranscript)
+            }
+        }
+        v.scroll("tr_scroll", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+            // Render clickable transcript tokens in compact 3-per-row flow!
+            let total = s.proj.transcript.len()
+            let r_i: u64 = 0u64
+            while r_i * 3u64 < total {
+                v.row_ix(r_i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                    for c_i in 0..3u64 {
+                        let idx = r_i * 3u64 + c_i
+                        if idx < total {
+                            let tk = s.proj.transcript[idx]
+                            let bg = if tk.struck { pal.crimson.with_alpha(0.24) }
+                                     else if tk.is_silence { pal.well }
+                                     else { pal.raised }
+                            let fg = if tk.struck { pal.signal }
+                                     else if tk.is_silence { pal.sand }
+                                     else { pal.ink }
+                            let tst = v.style(ui.Style {
+                                bg: .Some(bg), hover_bg: .Some(pal.well), radius: 5.0
+                                border: if tk.struck { .Some(pal.crimson) } else { .None }, border_w: if tk.struck { 1.0 } else { 0.0 }
+                                pad: ui.Insets.xy(6.0, 5.0)
+                            })
+                            v.row_ix(c_i, ui.Box { w: .Fill, h: .Hug, justify: .Center, style: tst }) { mut v =>
+                                v.on_click(.ToggleTranscriptToken { id: tk.id })
+                                let disp = if tk.struck { "× ${tk.text}" } else if tk.is_silence { "⋯ ${tk.text}" } else { tk.text.clone() }
+                                v.text("w", disp, v.style(ui.Style { color: .Some(fg), font: font_clip() }))
+                            }
+                        }
+                    }
+                }
+                r_i += 1u64
+            }
+        }
+    }
+}
+
+priv fn draw_lib_effects_pane(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    v.row("fx_sub", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        bc_text_tab(mut v, "fs_0", "Trans.", s.effects_sub_tab == 0u8, false, pal, .SetEffectsSubTab { tab: 0u8 })
+        bc_text_tab(mut v, "fs_1", "Looks", s.effects_sub_tab == 1u8, false, pal, .SetEffectsSubTab { tab: 1u8 })
+        bc_text_tab(mut v, "fs_2", "Efectos", s.effects_sub_tab == 2u8, false, pal, .SetEffectsSubTab { tab: 2u8 })
+    }
+    v.scroll("fx_lib", ui.Box { w: .Fill, h: .Fill, gap: 7.0 }) { mut v =>
+        match s.effects_sub_tab {
+            0u8 => {
+                let active_tr: u8 = if selected_or_active_clip(s) is .Some(sc) { sc.transition_in } else { 0u8 }
+                // Create & persist new AI Transition at top for fast access!
+                v.text("tr_ai_h", "Crear transición con IA", v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+                v.row("ai_tr_r", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 4.0 }) { mut v =>
+                    let fst = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), font: font_clip() })
+                    v.field("ai_tr_f", "ej. látigo zoom, glitch...", s.ai_trans_prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 26.0 }, style: fst }, |move p| .SetAiTransPrompt { prompt: move p })
+                    bc_button_secondary(mut v, "ai_tr_go", "Crear", false, pal, .CreateAiTransition)
+                }
+                if !s.ai_catalog.transitions.is_empty() {
+                    v.text("tr_cat_h", "Creadas con IA (${s.ai_catalog.transitions.len()})", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                    for ci in 0..s.ai_catalog.transitions.len() {
+                        let ct = s.ai_catalog.transitions[ci]
+                        let ctid = ct.id
+                        let on = active_tr == ctid
+                        let cst = v.style(ui.Style {
+                            bg: .Some(if on { pal.well } else { pal.raised }), hover_bg: .Some(pal.well)
+                            border: if on { .Some(pal.crimson) } else { .Some(pal.sand.with_alpha(0.35)) }, border_w: if on { 1.5 } else { 1.0 }
+                            radius: 6.0, pad: ui.Insets.xy(8.0, 6.0)
+                        })
+                        v.row_ix(100u64 + ci, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 4.0, style: cst }) { mut v =>
+                            v.col("tl", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                                v.on_click(.ApplyTransitionId { id: ctid })
+                                v.text("n", ct.name, v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+                                v.text("m", "${ct.mode} · ${ct.created_by}", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                            }
+                            bc_icon_button(mut v, "del_tr_${ctid}", .Quitar, 11.0, false, false, pal, .DeleteAiTransition { id: ctid })
+                        }
+                    }
+                }
+                v.text("tr_b_h", "24 transiciones integradas", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                let row_i: u64 = 0u64
+                while row_i * 2u64 < 25u64 {
+                    v.row_ix(row_i, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                        for c_i in 0..2u64 {
+                            let tid = (row_i * 2u64 + c_i).to_u8()
+                            if tid <= 24u8 {
+                                let on = active_tr == tid
+                                let tst = v.style(ui.Style {
+                                    bg: .Some(if on { pal.well } else { pal.raised }), hover_bg: .Some(pal.well)
+                                    border: if on { .Some(pal.crimson) } else { .None }, border_w: if on { 1.5 } else { 0.0 }
+                                    radius: 5.0, pad: ui.Insets.xy(7.0, 6.0)
+                                })
+                                v.col_ix(c_i, ui.Box { w: .Fill, h: .Hug, style: tst }) { mut v =>
+                                    v.on_click(.ApplyTransitionId { id: tid })
+                                    v.text("n", bc_timeline.builtin_transition_name(tid), v.style(ui.Style { color: .Some(pal.ink), font: font_ruler() }))
+                                }
+                            } else { v.spacer("tsp", .Fill, .Fixed { pt: 1.0 }) }
+                        }
+                    }
+                    row_i += 1u64
+                }
+            }
+            1u8 => {
+                bc_button_secondary(mut v, "lk_0", "Kodak 2383", true, pal, .ApplyLookPreset { idx: 0u8 })
+                bc_button_secondary(mut v, "lk_1", "Fujifilm 3513DI", true, pal, .ApplyLookPreset { idx: 1u8 })
+                bc_button_secondary(mut v, "lk_2", "Bleach Bypass", true, pal, .ApplyLookPreset { idx: 2u8 })
+                bc_button_secondary(mut v, "lk_3", "Apple Log → DWG", true, pal, .ApplyLookPreset { idx: 3u8 })
+                bc_button_secondary(mut v, "lk_4", "Rec.709 neutro", true, pal, .ApplyLookPreset { idx: 4u8 })
+                if !s.local_capcut_luts.is_empty() {
+                    v.text("ccl_t", "LUTs de CapCut en tu Mac (${s.local_capcut_luts.len()})", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                    for li in 0..s.local_capcut_luts.len() {
+                        bc_button_secondary(mut v, "ccl_${li}", s.local_capcut_luts[li].name, true, pal, .ApplyLocalCapCutLut { idx: li })
+                    }
+                }
+                if !s.saved_preset_names.is_empty() {
+                    v.text("up_t", "Guardados", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                    for pi in 0..s.saved_preset_names.len() {
+                        bc_button_secondary(mut v, "up_${pi}", s.saved_preset_names[pi], true, pal, .ApplySavedPreset { idx: pi })
+                    }
+                }
+            }
+            _ => {
+                let active_vfx: u8 = if selected_or_active_clip(s) is .Some(sc) { sc.transform.video_fx_id } else { 0u8 }
+                v.text("fx_ai_h", "Crear efecto con IA", v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+                v.row("ai_fx_r", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 4.0 }) { mut v =>
+                    let fst = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.xy(8.0, 4.0), font: font_clip() })
+                    v.field("ai_fx_f", "ej. sueño dorado, noir...", s.ai_effect_prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 26.0 }, style: fst }, |move p| .SetAiEffectPrompt { prompt: move p })
+                    bc_button_secondary(mut v, "ai_fx_go", "Crear", false, pal, .CreateAiEffect)
+                }
+                if !s.ai_catalog.effects.is_empty() {
+                    v.text("fx_cat_h", "Creados con IA (${s.ai_catalog.effects.len()})", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                    for ci in 0..s.ai_catalog.effects.len() {
+                        let ce = s.ai_catalog.effects[ci]
+                        let ceid = ce.id
+                        let cst = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0, pad: ui.Insets.xy(8.0, 6.0) })
+                        v.row_ix(200u64 + ci, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 4.0, style: cst }) { mut v =>
+                            v.col("fl", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                                v.on_click(.ApplyCustomEffect { id: ceid })
+                                v.text("n", ce.name, v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+                                v.text("m", ce.created_by, v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                            }
+                            bc_icon_button(mut v, "del_fx_${ceid}", .Quitar, 11.0, false, false, pal, .DeleteAiEffect { id: ceid })
+                        }
+                    }
+                }
+                v.text("vfx_b_h", "24 efectos de video en vivo", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                let row_i: u64 = 0u64
+                while row_i * 2u64 < 25u64 {
+                    v.row_ix(300u64 + row_i, ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                        for c_i in 0..2u64 {
+                            let fid = (row_i * 2u64 + c_i).to_u8()
+                            if fid <= 24u8 {
+                                let on = active_vfx == fid
+                                let fst = v.style(ui.Style {
+                                    bg: .Some(if on { pal.well } else { pal.raised }), hover_bg: .Some(pal.well)
+                                    border: if on { .Some(pal.crimson) } else { .None }, border_w: if on { 1.5 } else { 0.0 }
+                                    radius: 5.0, pad: ui.Insets.xy(7.0, 6.0)
+                                })
+                                v.col_ix(c_i, ui.Box { w: .Fill, h: .Hug, style: fst }) { mut v =>
+                                    v.on_click(.SetVideoFx { id: fid })
+                                    v.text("n", bc_timeline.builtin_video_fx_name(fid), v.style(ui.Style { color: .Some(pal.ink), font: font_ruler() }))
+                                }
+                            } else { v.spacer("vsp", .Fill, .Fixed { pt: 1.0 }) }
+                        }
+                    }
+                    row_i += 1u64
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_lib_templates_pane(mut v: ui.View<Msg>, pal: Palette) {
+    v.scroll("tpl_lib", ui.Box { w: .Fill, h: .Fill, gap: 7.0 }) { mut v =>
+        let card_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0, pad: ui.Insets.all(10.0) })
+        let items: [(u8, str, str); 10] = [
+            (0u8, "Apertura cine", "Título detrás de la persona en Impact"),
+            (1u8, "Reels ritmo / Beat-Sync", "9:16 + Zoom acercar + Flash + pulsos"),
+            (2u8, "Vlog editorial", "Tercio inferior + Látigo horizontal"),
+            (3u8, "Documental entrevista", "Crédito Georgia + subtítulos + voz"),
+            (4u8, "Antes / Después", "Cortina comparativa + título dividido"),
+            (5u8, "Tipografía cinética", "Avenir Next + entrada Zoom rápida"),
+            (6u8, "Retro VHS 1994", "VHS + distorsión + fecha Menlo"),
+            (7u8, "Podcast / Clip viral", "9:16 + subtítulos + auto-duck"),
+            (8u8, "Recap de viaje", "Rampa de velocidad + Látigo + Didot"),
+            (9u8, "Cierre y créditos", "Crédito final con fundido de salida"),
+        ]
+        for i in 0..10u64 {
+            let (id, t, d) = items[i]
+            v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: card_st }) { mut v =>
+                v.on_click(.ApplyTitleTemplate { idx: id })
+                v.text("t", t, v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+                v.text("d", d, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+            }
+        }
+    }
+}
+
+priv fn draw_media_tile(s: AppState, asset: bc_timeline.MediaAsset, idx: u64, tile_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let slot_num = thumb_slot_for_asset(s, asset)
+    let img_id = ui.ImageId.external(ui.ExternalSlot { raw: slot_num })
+    let tile_h = std.f32.round(tile_w * 9.0 / 16.0)
+    let aid = asset.id
+    v.col_ix(idx, ui.Box { w: .Fixed { pt: tile_w }, h: .Hug, gap: 4.0 }) { mut v =>
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button: .Right, .. } => .Send(.OpenMediaCtxMenu { asset_id: aid, x: e.rect.x + e.x, y: e.rect.y + e.y })
+                .Down { button: .Left, .. } => if asset.offline { .Send(.ReconnectAsset { asset_id: aid }) } else { .Send(.AppendAsset { asset_id: aid }) }
+                _ => .Pass
+            }
+        }
+        let frame_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, clip_children: true })
+        v.stack("frame", ui.Box { w: .Fixed { pt: tile_w }, h: .Fixed { pt: tile_h }, style: frame_st }) { mut v =>
+            v.image("thumb", ui.Size { w: tile_w, h: tile_h }, img_id)
+            if asset.offline {
+                let ov = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.72)) })
+                v.col("off_ov", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: ov }) { mut v =>
+                    let btn = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.85)), radius: 5.0, pad: ui.Insets.xy(8.0, 4.0) })
+                    v.row("rec_b", ui.Box { w: .Hug, h: .Hug, style: btn }) { mut v =>
+                        v.text("rt", "Reconectar", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: font_clip() }))
+                    }
+                }
+            } else {
+                let pad_st = v.style(ui.Style { pad: ui.Insets { left: 4.0, top: 4.0, right: 4.0, bottom: 3.0 } })
+                v.row("dur_pos", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .SpaceBetween, style: pad_st }) { mut v =>
+                    if asset.is_generated || asset.is_proxy {
+                        let bdg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.72)), radius: 3.0, pad: ui.Insets.xy(4.0, 1.0) })
+                        v.row("bdg", ui.Box { w: .Hug, h: .Hug, style: bdg }) { mut v =>
+                            v.text("bt", if asset.is_generated { "Generada" } else { "Liviana" }, v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                        }
+                    } else { v.spacer("sp", .Fixed { pt: 1.0 }, .Fixed { pt: 1.0 }) }
+                    let chip_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.68)), radius: 3.0, pad: ui.Insets.xy(4.0, 1.0) })
+                    v.row("dur_chip", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                        let secs = asset.duration.to_ms() / 1000
+                        let mins = secs / 60
+                        let rem = secs % 60
+                        let d_txt = if rem < 10 { "${mins}:0${rem}" } else { "${mins}:${rem}" }
+                        v.text("dur", d_txt, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: font_ruler() }))
+                    }
+                }
+            }
+        }
+        let nm_txt = if asset.offline { "${trunc_utf8(asset.name, 14u64)}, sin conexión" } else { trunc_utf8(asset.name, 16u64) }
+        v.text("nm", nm_txt, v.style(ui.Style { color: .Some(if asset.offline { pal.signal } else { pal.ink2 }), font: font_clip() }))
+    }
+}
+
+priv fn fit_aspect_box(max_w: f32, max_h: f32, aspect: bc_timeline.AspectRatio) -> (f32, f32) {
+    let ar: f32 = match aspect {
+        .R16x9 => 16.0 / 9.0, .R9x16 => 9.0 / 16.0, .R4x5 => 4.0 / 5.0, .R1x1 => 1.0, .R239x1 => 2.39
+    }
+    let w = std.f32.max(max_w, 120.0)
+    let h = std.f32.max(max_h, 90.0)
+    if w / h > ar { (std.f32.round(h * ar), std.f32.round(h)) }
+    else { (std.f32.round(w), std.f32.round(w / ar)) }
+}
+
+/// Center Viewport with: Title Behind Person (`SLOT_FG_CUTOUT`), Vector Stickers, Interactive Crop (`Recortar el cuadro`),
+/// Toggleable Guías del cuadro (thirds + 9:16 safe area), Offline Alert Overlay, and Transport bar!
+priv fn draw_edit_viewport_panel(s: AppState, avail_w: f32, avail_h: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 8.0 }, clip_children: true })
+    let pad_m: f32 = 8.0
+    let (vp_w, vp_h) = fit_aspect_box(avail_w - 48.0, avail_h - (if s.crop_mode { 118.0 } else { 84.0 }), s.proj.aspect)
+
+    // Check if active video clip's asset is offline
+    let active_offline_aid: Option<u64> = if bc_timeline.active_main_clip_at(s.proj, s.proj.playhead) is .Some(mc) {
+        let off: Option<u64> = .None
+        for ai in 0..s.proj.assets.len() {
+            if s.proj.assets[ai].id == mc.asset_id && s.proj.assets[ai].offline { off = .Some(mc.asset_id); break }
+        }
+        off
+    } else { .None }
+
+    v.col("vp_panel", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, align: .Center, style: panel_st }) { mut v =>
+        v.col("vp_center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+            if s.proj.tracks.main.clips.is_empty() && s.proj.tracks.overlays.is_empty() {
+                let empty_st = v.style(ui.Style { bg: .Some(pal.scope_ground), radius: 4.0 })
+                v.col("vp_empty", ui.Box { w: .Fixed { pt: vp_w }, h: .Fixed { pt: vp_h }, align: .Center, justify: .Center, gap: 10.0, style: empty_st }) { mut v =>
+                    v.text("ve_h", "Proyecto vacío", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xf3f1ecu32, 1.0)), font: font_heading() }))
+                    v.text("ve_p", "Importá material para empezar a editar.", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xf3f1ecu32, 0.65)), font: font_body() }))
+                    bc_button_secondary(mut v, "ve_imp", "+ Importar", false, pal, .ImportMediaFiles)
+                }
+            } else {
+                v.stack("vp_outer", ui.Box { w: .Fixed { pt: vp_w + pad_m * 2.0 }, h: .Fixed { pt: vp_h + pad_m * 2.0 } }) { mut v =>
+                    let in_pad = v.style(ui.Style { pad: ui.Insets.all(pad_m) })
+                    v.col("vp_in", ui.Box { w: .Fill, h: .Fill, style: in_pad }) { mut v =>
+                        let media_st = v.style(ui.Style { bg: .Some(pal.scope_ground), radius: 4.0, clip_children: true })
+                        v.stack("vp_stage", ui.Box { w: .Fixed { pt: vp_w }, h: .Fixed { pt: vp_h }, style: media_st }) { mut v =>
+                            // Layer 1: Live Metal-graded video frame (incl. 7 artistic shaders & Vision BG segmentation!)
+                            v.image("vp_img", ui.Size { w: vp_w, h: vp_h }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_VIEWPORT }))
+
+                            // Layer 2: Active Title rendered with REAL macOS CoreText (ALL 200+ Mac fonts, behind person when active!)
+                            if s.title_tex_active {
+                                v.image("title_ct_img", ui.Size { w: vp_w, h: vp_h }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_TITLE_TEX }))
+                            }
+
+                            // Layer 3: Foreground Segmented Person Cutout ON TOP of Title (`Detrás de la persona`!)
+                            if s.fg_cutout_active {
+                                v.image("fg_person", ui.Size { w: vp_w, h: vp_h }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_FG_CUTOUT }))
+                            }
+
+                            // Layer 4: Live Vector Stickers (`S1` track)
+                            let stks = bc_timeline.active_stickers_at(s.proj, s.proj.playhead)
+                            if !stks.is_empty() {
+                                v.canvas("stk_ov", ui.Size { w: vp_w, h: vp_h }) { mut cv, _ =>
+                                    for si in 0..stks.len() {
+                                        let sc = stks[si]
+                                        let sz = 56.0 * (sc.transform.scale_pct / 100.0)
+                                        let cx = vp_w * 0.5 + sc.transform.pos_x * (vp_w / 1920.0) - sz * 0.5
+                                        let cy = vp_h * 0.5 + sc.transform.pos_y * (vp_h / 1080.0) - sz * 0.5
+                                        let col = ui.Color.from_rgb(sc.sticker_color, sc.transform.opacity / 100.0)
+                                        paint_sticker_graphic(mut cv, sc.sticker_id, cx, cy, sz, col)
+                                    }
+                                }
+                                v.decorative()
+                            }
+
+                            // Layer 5: Active Subtitle Pill
+                            if bc_timeline.active_subtitle_at(s.proj, s.proj.playhead) is .Some(sub) {
+                                let s_pad = v.style(ui.Style { pad: ui.Insets { left: 20.0, top: 0.0, right: 20.0, bottom: 14.0 } })
+                                v.col("sub_over", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, style: s_pad }) { mut v =>
+                                    let bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.74)), radius: 5.0, pad: ui.Insets.xy(12.0, 5.0) })
+                                    v.row("sub_pill", ui.Box { w: .Hug, h: .Hug, style: bg }) { mut v =>
+                                        v.text("sub_txt", sub.text, v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: font_body_strong() }))
+                                    }
+                                }
+                            }
+
+                            // Layer 6: Guías del cuadro (Rule of Thirds + 9:16 Safe Area!)
+                            if s.proj.show_guides {
+                                v.canvas("guides_cv", ui.Size { w: vp_w, h: vp_h }) { mut c, _ =>
+                                    let gst = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(0xffffffu32, 0.34) }
+                                    c.line(ui.canvas.Pt.new(vp_w / 3.0, 0.0), ui.canvas.Pt.new(vp_w / 3.0, vp_h), gst)
+                                    c.line(ui.canvas.Pt.new(vp_w * 2.0 / 3.0, 0.0), ui.canvas.Pt.new(vp_w * 2.0 / 3.0, vp_h), gst)
+                                    c.line(ui.canvas.Pt.new(0.0, vp_h / 3.0), ui.canvas.Pt.new(vp_w, vp_h / 3.0), gst)
+                                    c.line(ui.canvas.Pt.new(0.0, vp_h * 2.0 / 3.0), ui.canvas.Pt.new(vp_w, vp_h * 2.0 / 3.0), gst)
+                                    if s.proj.aspect is .R9x16 {
+                                        let saf = ui.canvas.StrokeStyle { width: 1.2, ink: pal.sand.with_alpha(0.65) }
+                                        let mx = vp_w * 0.08; let my_t = vp_h * 0.12; let my_b = vp_h * 0.80
+                                        c.line(ui.canvas.Pt.new(mx, my_t), ui.canvas.Pt.new(vp_w - mx, my_t), saf)
+                                        c.line(ui.canvas.Pt.new(vp_w - mx, my_t), ui.canvas.Pt.new(vp_w - mx, my_b), saf)
+                                        c.line(ui.canvas.Pt.new(vp_w - mx, my_b), ui.canvas.Pt.new(mx, my_b), saf)
+                                        c.line(ui.canvas.Pt.new(mx, my_b), ui.canvas.Pt.new(mx, my_t), saf)
+                                    }
+                                }
+                                v.decorative()
+                            }
+
+                            // Layer 7: Interactive `Recortar el cuadro` Overlay (`AccRecorte.jpg`)!
+                            if s.crop_mode {
+                                v.canvas("crop_cv", ui.Size { w: vp_w, h: vp_h }) { mut c, _ =>
+                                    let x0 = s.crop_l * vp_w; let y0 = s.crop_t * vp_h
+                                    let x1 = s.crop_r * vp_w; let y1 = s.crop_b * vp_h
+                                    let dim = ui.Color.from_rgb(0x0a0a0au32, 0.56)
+                                    // Dim outside 4 strips
+                                    c.tri_solid(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(vp_w, 0.0), ui.canvas.Pt.new(vp_w, y0), dim, 0u32)
+                                    c.tri_solid(ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(vp_w, y0), ui.canvas.Pt.new(0.0, y0), dim, 0u32)
+                                    c.tri_solid(ui.canvas.Pt.new(0.0, y1), ui.canvas.Pt.new(vp_w, y1), ui.canvas.Pt.new(vp_w, vp_h), dim, 0u32)
+                                    c.tri_solid(ui.canvas.Pt.new(0.0, y1), ui.canvas.Pt.new(vp_w, vp_h), ui.canvas.Pt.new(0.0, vp_h), dim, 0u32)
+                                    c.tri_solid(ui.canvas.Pt.new(0.0, y0), ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x0, y1), dim, 0u32)
+                                    c.tri_solid(ui.canvas.Pt.new(0.0, y0), ui.canvas.Pt.new(x0, y1), ui.canvas.Pt.new(0.0, y1), dim, 0u32)
+                                    c.tri_solid(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(vp_w, y0), ui.canvas.Pt.new(vp_w, y1), dim, 0u32)
+                                    c.tri_solid(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(vp_w, y1), ui.canvas.Pt.new(x1, y1), dim, 0u32)
+                                    // Crisp crop box + rule-of-thirds interior
+                                    let wst = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0xffffffu32, 0.96) }
+                                    let ist = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(0xffffffu32, 0.40) }
+                                    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), wst)
+                                    c.line(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), wst)
+                                    c.line(ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), wst)
+                                    c.line(ui.canvas.Pt.new(x0, y1), ui.canvas.Pt.new(x0, y0), wst)
+                                    let cw = x1 - x0; let ch = y1 - y0
+                                    c.line(ui.canvas.Pt.new(x0 + cw / 3.0, y0), ui.canvas.Pt.new(x0 + cw / 3.0, y1), ist)
+                                    c.line(ui.canvas.Pt.new(x0 + cw * 2.0 / 3.0, y0), ui.canvas.Pt.new(x0 + cw * 2.0 / 3.0, y1), ist)
+                                    c.line(ui.canvas.Pt.new(x0, y0 + ch / 3.0), ui.canvas.Pt.new(x1, y0 + ch / 3.0), ist)
+                                    c.line(ui.canvas.Pt.new(x0, y0 + ch * 2.0 / 3.0), ui.canvas.Pt.new(x1, y0 + ch * 2.0 / 3.0), ist)
+                                }
+                                v.on_drag { ev =>
+                                    if ev.kind is .Cancel { .None }
+                                    else {
+                                        let nx = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(ev.rect.w, 1.0), 0.0, 1.0)
+                                        let ny = std.f32.clamp((ev.y - ev.rect.y) / std.f32.max(ev.rect.h, 1.0), 0.0, 1.0)
+                                        let nl = if nx < 0.5 { std.f32.min(nx, s.crop_r - 0.15) } else { s.crop_l }
+                                        let nr = if nx >= 0.5 { std.f32.max(nx, s.crop_l + 0.15) } else { s.crop_r }
+                                        let nt = if ny < 0.5 { std.f32.min(ny, s.crop_b - 0.15) } else { s.crop_t }
+                                        let nb = if ny >= 0.5 { std.f32.max(ny, s.crop_t + 0.15) } else { s.crop_b }
+                                        .Some(.SetCropRect { l: nl, t: nt, r: nr, b: nb })
+                                    }
+                                }
+                            }
+
+                            // Layer 8: Offline Clip Alert Overlay (`EdicionSinConexion.jpg`)!
+                            if active_offline_aid is .Some(off_id) {
+                                let ov_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.78)) })
+                                v.col("vp_off", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, style: ov_st }) { mut v =>
+                                    v.text("oh", "Archivo sin conexión", v.style(ui.Style { color: .Some(pal.signal), font: font_heading() }))
+                                    v.text("op", "Conectá el disco externo para recuperarlo automáticamente, o elegí su ubicación.", v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xf3f1ecu32, 0.75)), font: font_label() }))
+                                    bc_button_secondary(mut v, "vp_rec", "Reconectar archivo", false, pal, .ReconnectAsset { asset_id: off_id })
+                                }
+                            }
+                        }
+                    }
+
+                    // 4 crisp external CropMarks when selected & not cropping
+                    if (s.proj.selected_clip_id is .Some(_)) && !s.crop_mode {
+                        let ow = vp_w + pad_m * 2.0; let oh = vp_h + pad_m * 2.0
+                        v.canvas("crop_marks", ui.Size { w: ow, h: oh }) { mut c, _ =>
+                            let mark_ink = if pal.dark { ui.Color.from_rgb(0xffffffu32, 0.94) } else { pal.ink.with_alpha(0.88) }
+                            let st = ui.canvas.StrokeStyle { width: 2.5, ink: mark_ink }
+                            let m: f32 = 3.0; let arm: f32 = 20.0; let rx = ow - m; let by = oh - m
+                            c.line(ui.canvas.Pt.new(m, m + arm), ui.canvas.Pt.new(m, m), st)
+                            c.line(ui.canvas.Pt.new(m, m), ui.canvas.Pt.new(m + arm, m), st)
+                            c.line(ui.canvas.Pt.new(rx - arm, m), ui.canvas.Pt.new(rx, m), st)
+                            c.line(ui.canvas.Pt.new(rx, m), ui.canvas.Pt.new(rx, m + arm), st)
+                            c.line(ui.canvas.Pt.new(rx, by - arm), ui.canvas.Pt.new(rx, by), st)
+                            c.line(ui.canvas.Pt.new(rx, by), ui.canvas.Pt.new(rx - arm, by), st)
+                            c.line(ui.canvas.Pt.new(m + arm, by), ui.canvas.Pt.new(m, by), st)
+                            c.line(ui.canvas.Pt.new(m, by), ui.canvas.Pt.new(m, by - arm), st)
+                        }
+                        v.decorative()
+                    }
+                }
+
+                // Crop aspect + Cancelar / Aplicar bar when `s.crop_mode`!
+                if s.crop_mode {
+                    let cb_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.xy(10.0, 5.0) })
+                    v.row("crop_bar", ui.Box { w: .Hug, h: .Fixed { pt: 34.0 }, align: .Center, gap: 6.0, style: cb_st }) { mut v =>
+                        let anms: [str; 5] = ["Libre", "16:9", "9:16", "1:1", "4:5"]
+                        for ai in 0..5u64 {
+                            bc_button_quiet(mut v, "ca_${ai}", anms[ai], s.crop_aspect == ai.to_u8(), pal, .SetCropAspect { idx: ai.to_u8() })
+                        }
+                        v.spacer("csp", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
+                        bc_button_quiet(mut v, "c_can", "Cancelar", false, pal, .CancelCropMode)
+                        bc_button_primary(mut v, "c_ok", "Aplicar recorte", pal, .ApplyCropMode)
+                    }
+                }
+            }
+        }
+
+        // Official `Transport` Bar: Timecode left | Prev / Play / Next center | Guías + `16:9 ⌄` right!
+        v.row("transport", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("tc_group", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                v.text("tc_cur", fmt_short_tc(s.proj.playhead, s.proj.fps), v.style(ui.Style { color: .Some(pal.ink), font: font_timecode() }))
+                v.text("tc_end", fmt_short_tc(s.proj.duration(), s.proj.fps), v.style(ui.Style { color: .Some(pal.ink3), font: font_timecode() }))
+            }
+            v.row("play_group", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                bc_icon_button(mut v, "prev_cut", .CorteAnterior, 15.0, false, false, pal, .PrevCut)
+                let play_st = v.style(ui.Style { bg: .Some(pal.ink), hover_bg: .Some(pal.ink2), corners: .Circle })
+                v.col("play_btn", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 34.0 }, align: .Center, justify: .Center, style: play_st }) { mut v =>
+                    v.on_click(.TogglePlay)
+                    draw_bc_icon(mut v, "pl_ic", if s.playing { .Pausar } else { .Reproducir }, 16.0, pal.surface, true)
+                }
+                bc_icon_button(mut v, "next_cut", .CorteSiguiente, 15.0, false, false, pal, .NextCut)
+            }
+            v.row("right_aspect", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End, gap: 6.0 }) { mut v =>
+                bc_icon_button(mut v, "vp_guides", .Guias, 15.0, s.proj.show_guides, false, pal, .ToggleShowGuides)
+                let asp_st = v.style(ui.Style { hover_bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+                v.row("asp_btn", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 5.0, style: asp_st }) { mut v =>
+                    v.on_click(.CycleAspect)
+                    v.text("a_t", s.proj.aspect.label(), v.style(ui.Style { color: .Some(pal.ink2), font: font_data() }))
+                    draw_bc_icon(mut v, "a_ch", .ChevronDown, 12.0, pal.ink3, false)
+                }
+            }
+        }
+    }
+}
+
+/// Complete Multi-Track Timeline (`Main.dc.html`): Contextual Action Bar, `Más acciones (⌘K)`,
+/// Live Voice Recording Indicator (`A4`), Sand `Portada` Flag, Beat Ticks, Expandable Keyframe Sub-Lanes,
+/// Dynamic `ST/S1/A4` Tracks, AND Full Multi-Select (Marquee + Cmd/Shift+Click + Cmd+A + Group Drag)!
+pub fn draw_timeline_panel(s: AppState, win_w: f32, tl_h: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.xy(14.0, 8.0), clip_children: true })
+    let sel_cnt = selected_clip_count(s)
+    let has_sel = sel_cnt > 0u64
+
+    let hdr_w: f32 = 72.0
+    let vis_w = std.f32.max(win_w - 16.0 - 28.0 - hdr_w - 8.0, 400.0)
+    let max_z = timeline_max_zoom(s, vis_w)
+    let ln_max = std.f32.max(std.f32.ln(max_z), 1.0)
+    let zoom_eff = std.f32.clamp(s.timeline_zoom, 1.0, max_z)
+    let lane_w = vis_w * zoom_eff
+    let max_sf = std.f32.max(0.0, 1.0 - 1.0 / zoom_eff)
+    let scroll_frac = std.f32.clamp(s.timeline_scroll_frac, 0.0, max_sf)
+    let scroll_px = scroll_frac * lane_w
+    let total_ms = std.num.max<i64>(s.proj.duration().to_ms(), 20_000)
+    let fps_u = std.num.max<u64>(s.proj.fps.nominal_fps(), 24u64)
+    let frame_ms: f32 = 1000.0 / fps_u.to_f32()
+    let px_per_frame = (frame_ms / total_ms.to_f32()) * lane_w
+    let ph_ratio = std.f32.clamp(s.proj.playhead.to_ms().to_f32() / total_ms.to_f32(), 0.0, 1.0)
+    let ph_vis_x = ph_ratio * lane_w - scroll_px
+    let ph_visible = ph_vis_x >= -2.0 && ph_vis_x <= vis_w + 2.0
+    let ph_x = hdr_w + 6.0 + ph_vis_x
+
+    v.col("tl_panel", ui.Box { w: .Fill, h: .Fixed { pt: tl_h }, gap: 5.0, style: panel_st }) { mut v =>
+        // Toolbar: Left tools + Contextual Actions + `Más acciones` | Center Recording/Job status | Right Ripple/Snap/Keyframes/Zoom
+        v.row("tl_bar", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("tl_tools_l", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                bc_icon_button(mut v, "t_sel", .Seleccionar, 15.0, !s.blade_mode, false, pal, .SetBladeTool { blade: false })
+                bc_icon_button(mut v, "t_cut", .Cuchilla, 15.0, s.blade_mode, false, pal, .SetBladeTool { blade: true })
+                bc_icon_button(mut v, "t_div", .Dividir, 15.0, false, false, pal, .SplitAtPlayhead)
+                bc_icon_button(mut v, "t_ql", .RecortarIzq, 15.0, false, !has_sel, pal, .TrimLeftToPlayhead)
+                bc_icon_button(mut v, "t_wr", .RecortarDer, 15.0, false, !has_sel, pal, .TrimRightToPlayhead)
+                bc_icon_button(mut v, "t_del", .Eliminar, 15.0, false, !has_sel, pal, .DeleteSelected)
+                v.spacer("tl_sp1", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+                bc_icon_button(mut v, "t_mrk", .Marcador, 15.0, false, false, pal, .AddMarker)
+                bc_icon_button(mut v, "t_frz", .Congelar, 15.0, false, !has_sel, pal, .FreezeFrame)
+                bc_icon_button(mut v, "t_crp", .Recortar, 15.0, s.crop_mode, !has_sel, pal, .EnterCropMode)
+                bc_icon_button(mut v, "t_kf", .Fotograma, 13.0, s.proj.keyframes_expanded, false, pal, .ToggleKeyframesExpanded)
+                bc_icon_button(mut v, "t_mic", .GrabarVoz, 14.0, s.recording_voice, false, pal, if s.recording_voice { .StopVoiceRecording } else { .OpenRecordModal })
+                v.spacer("tl_sp2", .Fixed { pt: 4.0 }, .Fixed { pt: 1.0 })
+                bc_button_quiet(mut v, "t_more", "Más acciones", s.cmd_palette_open, pal, .OpenCmdPalette)
+                if sel_cnt > 1u64 {
+                    let pill_st = v.style(ui.Style { bg: .Some(pal.raised), border: .Some(pal.crimson), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(7.0, 2.0) })
+                    v.row("sel_cnt_pill", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 5.0, style: pill_st }) { mut v =>
+                        v.text("sc_t", "${sel_cnt} sel.", v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+                        v.col("sc_clr", ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                            v.on_click(.DeselectClip)
+                            v.text("x", "×", v.style(ui.Style { color: .Some(pal.ink3), font: font_label() }))
+                        }
+                    }
+                }
+            }
+
+            // Live Voiceover Recording Bar OR Inline Job Indicator (`AccGrabando.jpg`)!
+            if s.recording_voice {
+                let rec_st = v.style(ui.Style { bg: .Some(pal.raised), border: .Some(pal.crimson), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(10.0, 3.0) })
+                v.row("rec_live_bar", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, gap: 8.0, style: rec_st }) { mut v =>
+                    v.rect("rdot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(pal.crimson), corners: .Circle }) })
+                    v.text("rl", "Grabando voz ${fmt_short_tc(bc_time.Time.from_ms(s.rec_elapsed_ms), s.proj.fps)}", v.style(ui.Style { color: .Some(pal.ink), font: font_data() }))
+                    bc_button_quiet(mut v, "rec_end", "Terminar", true, pal, .StopVoiceRecording)
+                }
+            }
+
+            v.row("tl_tools_r", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+                bc_button_quiet(mut v, "t_rip", "Imán pista", s.proj.ripple_enabled, pal, .ToggleRipple)
+                bc_icon_button(mut v, "t_snap", .Iman, 15.0, s.proj.snap_enabled, false, pal, .ToggleSnap)
+                bc_icon_button(mut v, "t_zm", .Menos, 14.0, false, s.timeline_zoom <= 1.01, pal, .ZoomStep { delta: -1.0 })
+                let zw: f32 = 96.0
+                // Dynamic logarithmic slider: r=0 -> 1x (Fit) .. r=1 -> exact 1-frame zoom (`max_z`)!
+                let zr = std.f32.clamp(std.f32.ln(zoom_eff) / ln_max, 0.0, 1.0)
+                v.stack("tl_zoom", ui.Box { w: .Fixed { pt: zw }, h: .Fixed { pt: 20.0 } }) { mut v =>
+                    v.on_drag { ev =>
+                        if ev.kind is .Cancel { .None }
+                        else {
+                            let r = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(ev.rect.w, 1.0), 0.0, 1.0)
+                            .Some(.SetZoom { z: std.f32.exp(r * ln_max) })
+                        }
+                    }
+                    v.row("z_rl", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                        v.rect("r", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(pal.well), radius: 1.5 }) })
+                    }
+                    v.row("z_fl", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                        v.rect("f", ui.Box { w: .Fixed { pt: std.f32.max(zw * zr, 2.0) }, h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(pal.crimson.with_alpha(0.75)), radius: 1.5 }) })
+                    }
+                    let zp = v.style(ui.Style { pad: ui.Insets { left: (zw - 6.0) * zr, top: 0.0, right: 0.0, bottom: 0.0 } })
+                    v.row("z_th", ui.Box { w: .Fill, h: .Fill, align: .Center, style: zp }) { mut v =>
+                        v.rect("t", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 14.0 }, style: v.style(ui.Style { bg: .Some(pal.ink), radius: 3.0 }) })
+                    }
+                }
+                bc_icon_button(mut v, "t_zp", .Agregar, 14.0, false, zoom_eff >= max_z - 0.1, pal, .ZoomStep { delta: 1.0 })
+                let z_pct = std.f32.round(zoom_eff * 100.0).to_i64()
+                let frame_mode = px_per_frame >= 44.0
+                let z_lbl = if frame_mode { "1f" }
+                            else if zoom_eff >= 10.0 { "${std.f32.round(zoom_eff).to_i64()}×" }
+                            else { "${z_pct}%" }
+                v.row("z_val_w", ui.Box { w: .Fixed { pt: 36.0 }, h: .Hug, justify: .End, align: .Center }) { mut v =>
+                    v.text("z_val", z_lbl, v.style(ui.Style { color: .Some(if frame_mode { pal.sand } else { pal.ink3 }), font: font_ruler() }))
+                }
+                bc_icon_button(mut v, "t_zf", .VerTodo, 14.0, s.timeline_zoom <= 1.01, false, pal, .ZoomFit)
+            }
+        }
+
+        v.stack("tl_body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("tl_rows", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                v.on_input { move e =>
+                    match e.kind {
+                        .Wheel { dx, dy, precise } => {
+                            if e.mods.cmd || e.mods.opt {
+                                let f = if precise { std.f32.exp(std.f32.clamp(dy * 0.015, -0.35, 0.35)) }
+                                        else if dy > 0.0 { 1.24 } else { 1.0 / 1.24 }
+                                let au = std.f32.clamp((e.x - hdr_w - 6.0) / std.f32.max(vis_w, 1.0), 0.0, 1.0)
+                                .Send(.ZoomAt { factor: f, anchor_u: au })
+                            } else if dx.abs() > 0.4 {
+                                .Send(.PanTimelinePx { delta_px: -dx * (if precise { 1.5 } else { 28.0 }), lane_w })
+                            } else if e.mods.shift && dy.abs() > 0.4 {
+                                .Send(.PanTimelinePx { delta_px: -dy * (if precise { 1.5 } else { 28.0 }), lane_w })
+                            } else { .Pass }
+                        }
+                        _ => .Pass
+                    }
+                }
+                // Adaptive Zoomable & Scrubbable Timecode Ruler + Sand Markers + Sand `Portada` flag!
+                let cover_x: f32 = if s.proj.cover_frame_ms >= 0 {
+                    std.f32.clamp(s.proj.cover_frame_ms.to_f32() / total_ms.to_f32(), 0.0, 1.0) * lane_w - scroll_px
+                } else { -999.0 }
+                v.row("ruler_row", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center }) { mut v =>
+                    v.col("ruler_hdr", ui.Box { w: .Fixed { pt: hdr_w }, h: .Fill, justify: .Center }) { mut v =>
+                        let cur_tc = fmt_short_tc(s.proj.playhead, s.proj.fps)
+                        v.text("rtc", cur_tc, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    }
+                    let r_lane_st = v.style(ui.Style { clip_children: true })
+                    v.stack("ruler_wrap", ui.Box { w: .Fill, h: .Fill, style: r_lane_st }) { mut v =>
+                        v.on_drag { ev =>
+                            if ev.kind is .Cancel { .None }
+                            else {
+                                let r = std.f32.clamp(((ev.x - ev.rect.x) + scroll_px) / std.f32.max(lane_w, 1.0), 0.0, 1.0)
+                                .Some(.SeekRatio { ratio: r })
+                            }
+                        }
+                        v.on_input { move e =>
+                            match e.kind {
+                                .Wheel { dx, dy, precise } => {
+                                    if e.mods.cmd || e.mods.opt {
+                                        let f = if precise { std.f32.exp(std.f32.clamp(dy * 0.015, -0.35, 0.35)) }
+                                                else if dy > 0.0 { 1.24 } else { 1.0 / 1.24 }
+                                        let au = std.f32.clamp(e.x / std.f32.max(vis_w, 1.0), 0.0, 1.0)
+                                        .Send(.ZoomAt { factor: f, anchor_u: au })
+                                    } else if dx.abs() > 0.4 {
+                                        .Send(.PanTimelinePx { delta_px: -dx * (if precise { 1.5 } else { 28.0 }), lane_w })
+                                    } else if e.mods.shift && dy.abs() > 0.4 {
+                                        .Send(.PanTimelinePx { delta_px: -dy * (if precise { 1.5 } else { 28.0 }), lane_w })
+                                    } else { .Pass }
+                                }
+                                _ => .Pass
+                            }
+                        }
+                        // Adaptive Timecode Ruler: switches seamlessly to EXACT 1-frame SMPTE `M:SS:FF` mode when zoomed close!
+                        let vis_start_ms = std.f64.floor((scroll_px / std.f32.max(lane_w, 1.0)).to_f64() * total_ms.to_f64()).to_i64()
+                        let vis_end_ms = std.f64.ceil(((scroll_px + vis_w) / std.f32.max(lane_w, 1.0)).to_f64() * total_ms.to_f64()).to_i64()
+                        let vis_span_ms = std.num.max<i64>(vis_end_ms - vis_start_ms, 200)
+                        let r_st = v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() })
+
+                        if px_per_frame >= 5.0 {
+                            // FRAME-ACCURATE SMPTE MODE: every single frame gets a crisp tick + MM:SS:FF labels!
+                            let fps_i = fps_u.to_i64()
+                            let f_start = std.num.max<i64>(std.f64.floor(vis_start_ms.to_f64() / frame_ms.to_f64()).to_i64(), 0)
+                            let f_end = std.f64.ceil(vis_end_ms.to_f64() / frame_ms.to_f64()).to_i64()
+                            let cur_f = s.proj.playhead.to_frame(s.proj.fps)
+                            let lbl_step_f: i64 = if px_per_frame >= 56.0 { 1 }
+                                                  else if px_per_frame >= 28.0 { 2 }
+                                                  else if px_per_frame >= 12.0 { 6 }
+                                                  else { 12 }
+                            v.canvas("r_ticks", ui.Size { w: vis_w, h: 22.0 }) { mut cv, _ =>
+                                let f = f_start
+                                let guard: u64 = 0u64
+                                while f <= f_end && guard < 280u64 {
+                                    let t_f_ms = f.to_f32() * frame_ms
+                                    let tx = (t_f_ms / total_ms.to_f32()) * lane_w - scroll_px
+                                    if tx >= 0.0 && tx <= vis_w {
+                                        let is_sec = (f % fps_i) == 0
+                                        let is_sub = (f % lbl_step_f) == 0
+                                        let is_cur = f == cur_f
+                                        let y0: f32 = if is_sec { 9.0 } else if is_sub { 13.0 } else { 16.0 }
+                                        let col = if is_cur { pal.crimson }
+                                                  else if is_sec { pal.ink2.with_alpha(0.78) }
+                                                  else if is_sub { pal.ink3.with_alpha(0.55) }
+                                                  else { pal.ink3.with_alpha(0.28) }
+                                        cv.line(ui.canvas.Pt.new(tx, y0), ui.canvas.Pt.new(tx, 21.0), ui.canvas.StrokeStyle { width: 1.0, ink: col })
+                                    }
+                                    f += 1
+                                    guard += 1u64
+                                }
+                            }
+                            let f_lbl = std.num.max<i64>((f_start / lbl_step_f) * lbl_step_f, 0)
+                            let li: u64 = 0u64
+                            while f_lbl <= f_end && li < 26u64 {
+                                let t_f_ms = f_lbl.to_f32() * frame_ms
+                                let tx = (t_f_ms / total_ms.to_f32()) * lane_w - scroll_px
+                                let hidden = cover_x >= -10.0 && tx >= cover_x - 24.0 && tx <= cover_x + 64.0
+                                if tx >= 0.0 && tx <= vis_w - 36.0 && !hidden {
+                                    let fu = std.num.max<i64>(f_lbl, 0).to_u64()
+                                    let ff = fu % fps_u
+                                    let total_s = fu / fps_u
+                                    let ss = total_s % 60u64
+                                    let mm = total_s / 60u64
+                                    let ss_s = if ss < 10u64 { "0${ss}" } else { "${ss}" }
+                                    let ff_s = if ff < 10u64 { "0${ff}" } else { "${ff}" }
+                                    let lbl = "${mm}:${ss_s}:${ff_s}"
+                                    let lp = v.style(ui.Style { pad: ui.Insets { left: tx + 2.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+                                    v.row_ix(li, ui.Box { w: .Fill, h: .Hug, style: lp }) { mut v =>
+                                        v.decorative()
+                                        v.text("rt", lbl, r_st)
+                                    }
+                                }
+                                f_lbl += lbl_step_f
+                                li += 1u64
+                            }
+                        } else {
+                            let step_ms: i64 = if vis_span_ms > 200_000 { 30_000 }
+                                               else if vis_span_ms > 100_000 { 15_000 }
+                                               else if vis_span_ms > 50_000 { 10_000 }
+                                               else if vis_span_ms > 24_000 { 5_000 }
+                                               else if vis_span_ms > 10_000 { 2_000 }
+                                               else if vis_span_ms > 4_000 { 1_000 }
+                                               else { 500 }
+                            let first_tick = (std.num.max<i64>(vis_start_ms, 0) / step_ms) * step_ms
+                            v.canvas("r_ticks", ui.Size { w: vis_w, h: 22.0 }) { mut cv, _ =>
+                                let sub_step = std.num.max<i64>(step_ms / 4, 100)
+                                let t_cur = (std.num.max<i64>(vis_start_ms, 0) / sub_step) * sub_step
+                                let guard: u64 = 0u64
+                                while t_cur <= vis_end_ms && guard < 120u64 {
+                                    let tx = (t_cur.to_f32() / total_ms.to_f32()) * lane_w - scroll_px
+                                    if tx >= 0.0 && tx <= vis_w {
+                                        let is_major = (t_cur % step_ms) == 0
+                                        let y0: f32 = if is_major { 13.0 } else { 17.0 }
+                                        let col = if is_major { pal.ink3.with_alpha(0.55) } else { pal.ink3.with_alpha(0.24) }
+                                        cv.line(ui.canvas.Pt.new(tx, y0), ui.canvas.Pt.new(tx, 21.0), ui.canvas.StrokeStyle { width: 1.0, ink: col })
+                                    }
+                                    t_cur += sub_step
+                                    guard += 1u64
+                                }
+                            }
+                            let t_lbl = first_tick
+                            let li: u64 = 0u64
+                            while t_lbl <= vis_end_ms && li < 18u64 {
+                                let tx = (t_lbl.to_f32() / total_ms.to_f32()) * lane_w - scroll_px
+                                let hidden = cover_x >= -10.0 && tx >= cover_x - 24.0 && tx <= cover_x + 64.0
+                                if tx >= 0.0 && tx <= vis_w - 28.0 && !hidden {
+                                    let m_part = t_lbl / 60_000
+                                    let s_part = (t_lbl / 1000) % 60
+                                    let half = (t_lbl % 1000) >= 500
+                                    let lbl = if half {
+                                        if s_part < 10 { "${m_part}:0${s_part}.5" } else { "${m_part}:${s_part}.5" }
+                                    } else if s_part < 10 { "${m_part}:0${s_part}" } else { "${m_part}:${s_part}" }
+                                    let lp = v.style(ui.Style { pad: ui.Insets { left: tx + 2.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+                                    v.row_ix(li, ui.Box { w: .Fill, h: .Hug, style: lp }) { mut v =>
+                                        v.decorative()
+                                        v.text("rt", lbl, r_st)
+                                    }
+                                }
+                                t_lbl += step_ms
+                                li += 1u64
+                            }
+                        }
+                        for mi in 0..s.proj.markers.len() {
+                            let mx = std.f32.clamp(s.proj.markers[mi].time.to_ms().to_f32() / total_ms.to_f32(), 0.0, 1.0) * lane_w - scroll_px
+                            if mx >= 0.0 && mx <= vis_w {
+                                let mp = v.style(ui.Style { pad: ui.Insets { left: std.f32.max(mx - 3.0, 0.0), top: 14.0, right: 0.0, bottom: 0.0 } })
+                                v.row_ix(mi + 100u64, ui.Box { w: .Hug, h: .Hug, style: mp }) { mut v =>
+                                    v.rect("md", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: v.style(ui.Style { bg: .Some(pal.sand), radius: 1.5 }) })
+                                }
+                            }
+                        }
+                        if s.proj.cover_frame_ms >= 0 && cover_x >= 0.0 && cover_x <= vis_w - 40.0 {
+                            let cp = v.style(ui.Style { pad: ui.Insets { left: cover_x + 4.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+                            let cov_fg = if s.theme is .DraftingStock { ui.Color.from_rgb(0xfaf9f5u32, 1.0) } else { ui.Color.from_rgb(0x0a0a0au32, 1.0) }
+                            v.row("cov_fl", ui.Box { w: .Hug, h: .Hug, style: cp }) { mut v =>
+                                let bs = v.style(ui.Style { bg: .Some(pal.sand), radius: 3.0, pad: ui.Insets.xy(5.0, 1.0) })
+                                v.row("cb", ui.Box { w: .Hug, h: .Hug, style: bs }) { mut v =>
+                                    v.text("ct", "Portada", v.style(ui.Style { color: .Some(cov_fg), font: font_ruler() }))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Scrollable Tracks Stack (ST, T1, S1, V2, V1 + optional Keyframe sub-lanes, A1, A2+beats, A3, A4!)
+                v.scroll("tl_tracks_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                    if s.proj.captions_visible && !s.proj.subtitles.is_empty() {
+                        draw_captions_track_lane(s, hdr_w, lane_w, scroll_px, vis_w, total_ms, mut v, pal)
+                    }
+                    if !s.proj.tracks.titles.is_empty() {
+                        draw_track_lane(s, "t1", s.proj.tracks.titles[0], 22.0, 0.0, hdr_w, lane_w, scroll_px, vis_w, total_ms, px_per_frame, false, 0u8, 0u64, [], false, mut v, pal)
+                    }
+                    if !s.proj.tracks.stickers.is_empty() && !s.proj.tracks.stickers[0].clips.is_empty() {
+                        draw_track_lane(s, "s1", s.proj.tracks.stickers[0], 22.0, 0.0, hdr_w, lane_w, scroll_px, vis_w, total_ms, px_per_frame, false, 4u8, 0u64, [], false, mut v, pal)
+                    }
+                    if !s.proj.tracks.overlays.is_empty() {
+                        draw_track_lane(s, "v2", s.proj.tracks.overlays[0], 30.0, 26.0, hdr_w, lane_w, scroll_px, vis_w, total_ms, px_per_frame, false, 1u8, 0u64, [], false, mut v, pal)
+                    }
+                    draw_track_lane(s, "v1", s.proj.tracks.main, 52.0, 60.0, hdr_w, lane_w, scroll_px, vis_w, total_ms, px_per_frame, false, 2u8, 0u64, [], false, mut v, pal)
+                    if s.proj.keyframes_expanded {
+                        draw_keyframe_sub_lanes(s, hdr_w, lane_w, scroll_px, vis_w, total_ms, mut v, pal)
+                    }
+                    if s.proj.tracks.audio.len() > 0u64 {
+                        draw_track_lane(s, "a1", s.proj.tracks.audio[0], 24.0, 116.0, hdr_w, lane_w, scroll_px, vis_w, total_ms, px_per_frame, true, 3u8, 0u64, s.wave_a1.view_of(), false, mut v, pal)
+                    }
+                    if s.proj.tracks.audio.len() > 1u64 {
+                        draw_track_lane(s, "a2", s.proj.tracks.audio[1], 22.0, 144.0, hdr_w, lane_w, scroll_px, vis_w, total_ms, px_per_frame, true, 3u8, 1u64, s.wave_a2.view_of(), s.proj.show_beats, mut v, pal)
+                    }
+                    if s.proj.tracks.audio.len() > 2u64 {
+                        draw_track_lane(s, "a3", s.proj.tracks.audio[2], 22.0, 170.0, hdr_w, lane_w, scroll_px, vis_w, total_ms, px_per_frame, true, 3u8, 2u64, s.wave_a3.view_of(), false, mut v, pal)
+                    }
+                    if s.proj.tracks.audio.len() > 3u64 {
+                        draw_track_lane(s, "a4", s.proj.tracks.audio[3], 22.0, 196.0, hdr_w, lane_w, scroll_px, vis_w, total_ms, px_per_frame, true, 3u8, 3u64, s.wave_a1.view_of(), false, mut v, pal)
+                    }
+                }
+
+                // Draggable Horizontal Timeline Scrollbar (shows exact visible window when zoomed in!)
+                if zoom_eff > 1.01 {
+                    let sb_pad = v.style(ui.Style { pad: ui.Insets { left: hdr_w + 6.0, top: 2.0, right: 0.0, bottom: 0.0 } })
+                    v.row("tl_hscroll_row", ui.Box { w: .Fill, h: .Fixed { pt: 12.0 }, style: sb_pad }) { mut v =>
+                        let sb_tr_st = v.style(ui.Style { bg: .Some(pal.well), radius: 4.0, clip_children: true })
+                        let thumb_w = std.f32.clamp(vis_w / zoom_eff, 36.0, vis_w)
+                        let travel = std.f32.max(vis_w - thumb_w, 1.0)
+                        let thumb_x = if max_sf > 0.0001 { (scroll_frac / max_sf) * travel } else { 0.0 }
+                        v.stack("tl_hscroll", ui.Box { w: .Fill, h: .Fixed { pt: 8.0 }, style: sb_tr_st }) { mut v =>
+                            v.on_drag { ev =>
+                                if ev.kind is .Cancel { .None }
+                                else {
+                                    let rel = std.f32.clamp((ev.x - ev.rect.x - thumb_w * 0.5) / std.f32.max(ev.rect.w - thumb_w, 1.0), 0.0, 1.0)
+                                    .Some(.SetTimelineScrollFrac { frac: rel * max_sf })
+                                }
+                            }
+                            let tp = v.style(ui.Style { pad: ui.Insets { left: thumb_x, top: 0.0, right: 0.0, bottom: 0.0 } })
+                            v.row("hs_th_w", ui.Box { w: .Fill, h: .Fill, style: tp }) { mut v =>
+                                v.rect("hs_th", ui.Box { w: .Fixed { pt: thumb_w }, h: .Fill, style: v.style(ui.Style { bg: .Some(pal.ink3), radius: 4.0 }) })
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Rubber-Band Marquee Selection Box Overlay
+            if s.marquee_active {
+                let mx0 = std.f32.min(s.marquee_x0, s.marquee_x1); let mx1 = std.f32.max(s.marquee_x0, s.marquee_x1)
+                let my0 = std.f32.min(s.marquee_y0, s.marquee_y1); let my1 = std.f32.max(s.marquee_y0, s.marquee_y1)
+                let mw = mx1 - mx0; let mh = my1 - my0
+                if mw >= 4.0 || mh >= 4.0 {
+                    let body_x0 = (s.marquee_lane_x0 + scroll_px) - hdr_w - 6.0
+                    let body_y0 = s.marquee_tracks_y0 - 22.0
+                    let lx = std.f32.max(mx0 - body_x0, 0.0); let ly = std.f32.max(my0 - body_y0, 0.0)
+                    let m_pad = v.style(ui.Style { pad: ui.Insets { left: lx, top: ly, right: 0.0, bottom: 0.0 } })
+                    v.col("marquee_ov", ui.Box { w: .Fill, h: .Fill, style: m_pad }) { mut v =>
+                        v.decorative()
+                        let m_st = v.style(ui.Style { bg: .Some(pal.crimson.with_alpha(0.14)), border: .Some(pal.crimson), border_w: 1.5, radius: 3.0 })
+                        v.rect("m_box", ui.Box { w: .Fixed { pt: std.f32.max(mw, 2.0) }, h: .Fixed { pt: std.f32.max(mh, 2.0) }, style: m_st })
+                    }
+                }
+            }
+
+            // Full-height Crimson Playhead + 1-Frame Duration Band when zoomed into frame detail!
+            if ph_visible {
+                if px_per_frame >= 5.0 {
+                    let band_x = std.f32.max(ph_x, hdr_w + 6.0)
+                    let max_bw = std.f32.max(hdr_w + 6.0 + vis_w - band_x, 0.0)
+                    let band_w = std.f32.min(px_per_frame, max_bw)
+                    if band_w >= 4.0 {
+                        let b_pad = v.style(ui.Style { pad: ui.Insets { left: band_x, top: 11.0, right: 0.0, bottom: 0.0 } })
+                        v.row("ph_frame_band", ui.Box { w: .Fill, h: .Fill, style: b_pad }) { mut v =>
+                            v.decorative()
+                            let band_st = v.style(ui.Style {
+                                bg: .Some(pal.crimson.with_alpha(0.11))
+                                border: .Some(pal.crimson.with_alpha(0.28)), border_w: 1.0
+                            })
+                            v.rect("fb", ui.Box { w: .Fixed { pt: band_w }, h: .Fill, style: band_st })
+                        }
+                    }
+                }
+                let ph_pad = v.style(ui.Style { pad: ui.Insets { left: std.f32.max(ph_x - 4.0, hdr_w + 2.0), top: 0.0, right: 0.0, bottom: 0.0 } })
+                v.col("ph_overlay", ui.Box { w: .Fill, h: .Fill, style: ph_pad }) { mut v =>
+                    v.decorative()
+                    v.rect("ph_head", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 11.0 }, style: v.style(ui.Style { bg: .Some(pal.crimson), radius: 2.0 }) })
+                    let stem_pad = v.style(ui.Style { pad: ui.Insets { left: 3.5, top: 0.0, right: 0.0, bottom: 0.0 } })
+                    v.col("ph_stem_wrap", ui.Box { w: .Hug, h: .Fill, style: stem_pad }) { mut v =>
+                        v.rect("ph_stem", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(pal.crimson) }) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Subtitle track `ST` shown when Whisper / SRT captions exist!
+priv fn draw_captions_track_lane(s: AppState, hdr_w: f32, lane_w: f32, scroll_px: f32, vis_w: f32, total_ms: i64, mut v: ui.View<Msg>, pal: Palette) {
+    v.row("st_track", ui.Box { w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center, gap: 6.0 }) { mut v =>
+        v.row("st_hdr", ui.Box { w: .Fixed { pt: hdr_w }, h: .Fill, align: .Center }) { mut v =>
+            v.text("l", "ST", v.style(ui.Style { color: .Some(pal.sand), font: font_clip() }))
+        }
+        v.stack("st_lane", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(pal.lane), radius: 4.0, clip_children: true }) }) { mut v =>
+            for ci in 0..s.proj.subtitles.len() {
+                let cue = s.proj.subtitles[ci]
+                let raw_x = (cue.start_ms.to_f32() / total_ms.to_f32()) * lane_w - scroll_px
+                let raw_w = std.f32.max(((cue.end_ms - cue.start_ms).to_f32() / total_ms.to_f32()) * lane_w - 2.0, 42.0)
+                if raw_x + raw_w < 0.0 || raw_x > vis_w { continue }
+                let draw_x = std.f32.max(raw_x, 0.0)
+                let draw_w = std.f32.max(raw_w - (draw_x - raw_x), 8.0)
+                let pp = v.style(ui.Style { pad: ui.Insets { left: draw_x, top: 1.0, right: 0.0, bottom: 1.0 } })
+                v.row_ix(ci, ui.Box { w: .Fill, h: .Fill, style: pp }) { mut v =>
+                    let cs = v.style(ui.Style { bg: .Some(pal.track_title), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0), clip_children: true })
+                    v.row("sc", ui.Box { w: .Fixed { pt: draw_w }, h: .Fill, align: .Center, style: cs }) { mut v =>
+                        v.on_click(.SeekMs { ms: cue.start_ms + 100 })
+                        let t_disp = trunc_utf8(cue.text, 24u64)
+                        v.text("t", t_disp, v.style(ui.Style { color: .Some(pal.track_title_ink), font: font_ruler() }))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Expandable Keyframe Sub-Lanes (`EdicionFotogramas.jpg`: `Escala`, `Posición`, `Opacidad` below `V1`)!
+priv fn draw_keyframe_sub_lanes(s: AppState, hdr_w: f32, lane_w: f32, scroll_px: f32, vis_w: f32, total_ms: i64, mut v: ui.View<Msg>, pal: Palette) {
+    let names: [str; 3] = ["Escala", "Posición", "Opacidad"]
+    let sel_clip = selected_or_active_clip(s)
+    for ki in 0..3u64 {
+        v.row("kf_lane_${ki}", ui.Box { w: .Fill, h: .Fixed { pt: 18.0 }, align: .Center, gap: 6.0 }) { mut v =>
+            v.row("kfh", ui.Box { w: .Fixed { pt: hdr_w }, h: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("l", names[ki], v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                v.col("kfa", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(.ToggleScaleKeyframe)
+                    draw_bc_icon(mut v, "d", .Fotograma, 9.0, pal.sand, true)
+                }
+            }
+            v.stack("kfl", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(pal.lane), radius: 3.0, clip_children: true }) }) { mut v =>
+                v.canvas("kf_cv", ui.Size { w: vis_w, h: 18.0 }) { mut c, _ =>
+                    c.line(ui.canvas.Pt.new(0.0, 9.0), ui.canvas.Pt.new(vis_w, 9.0), ui.canvas.StrokeStyle { width: 1.0, ink: pal.sand.with_alpha(0.32) })
+                    if sel_clip is .Some(sc) {
+                        let base_ms = sc.range.start.to_ms()
+                        for j in 0..sc.kf_scale.len() {
+                            let kx = ((base_ms + sc.kf_scale[j].time.to_ms()).to_f32() / total_ms.to_f32()) * lane_w - scroll_px
+                            if kx >= -6.0 && kx <= vis_w + 6.0 {
+                                paint_bc_icon(mut c, .Fotograma, kx - 5.0, 4.0, 10.0, pal.sand, true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn paint_filled_waveform(mut cv: ui.canvas.Ctx, peaks: [f32], w_pt: f32, h_pt: f32, bipolar: bool, ink: ui.Color) {
+    let n = std.num.min<u64>(peaks.len(), 60u64)
+    if n < 2u64 { return }
+    let step = w_pt / (n - 1u64).to_f32()
+    if bipolar {
+        let mid = h_pt * 0.5; let amp_max = h_pt * 0.44
+        for i in 0..(n - 1u64) {
+            let x0 = i.to_f32() * step; let x1 = (i + 1u64).to_f32() * step
+            let a0 = std.f32.max(peaks[i] * amp_max, 1.0); let a1 = std.f32.max(peaks[i + 1u64] * amp_max, 1.0)
+            cv.tri_solid(ui.canvas.Pt.new(x0, mid - a0), ui.canvas.Pt.new(x1, mid - a1), ui.canvas.Pt.new(x1, mid + a1), ink, 0u32)
+            cv.tri_solid(ui.canvas.Pt.new(x0, mid - a0), ui.canvas.Pt.new(x1, mid + a1), ui.canvas.Pt.new(x0, mid + a0), ink, 0u32)
+        }
+    } else {
+        let base = h_pt; let amp_max = h_pt * 0.56
+        for i in 0..(n - 1u64) {
+            let x0 = i.to_f32() * step; let x1 = (i + 1u64).to_f32() * step
+            let y0 = base - std.f32.max(peaks[i] * amp_max, 1.2); let y1 = base - std.f32.max(peaks[i + 1u64] * amp_max, 1.2)
+            cv.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x1, base), ink, 0u32)
+            cv.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, base), ui.canvas.Pt.new(x0, base), ink, 0u32)
+        }
+    }
+}
+
+priv fn draw_track_lane(
+    s: AppState, key: str, tr: bc_timeline.Track, h_pt: f32, track_y_offset: f32,
+    hdr_w: f32, lane_w: f32, scroll_px: f32, vis_w: f32, total_ms: i64, px_per_frame: f32, is_audio: bool, track_kind: u8, track_idx: u64,
+    peaks: [f32], draw_beats: bool, mut v: ui.View<Msg>, pal: Palette,
+) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: h_pt }, align: .Center, gap: 6.0 }) { mut v =>
+        v.row("thdr", ui.Box { w: .Fixed { pt: hdr_w }, h: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            let muted_or_hid = if is_audio { tr.muted } else { tr.hidden }
+            v.text("lbl", tr.label, v.style(ui.Style { color: .Some(if muted_or_hid { pal.signal } else { pal.ink3 }), font: font_clip() }))
+            v.row("t_icons", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 2.0 }) { mut v =>
+                v.col("tlk", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(.ToggleTrackLocked { kind: track_kind, idx: track_idx })
+                    draw_bc_icon(mut v, "li", if tr.locked { .Candado } else { .CandadoAbierto }, 11.0, if tr.locked { pal.sand } else { pal.ink3.with_alpha(0.55) }, false)
+                }
+                let ic_col = if muted_or_hid { pal.signal } else { pal.ink3 }
+                v.col("tic", ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center }) { mut v =>
+                    if is_audio {
+                        v.on_click(.ToggleTrackMute { track_ix: track_idx })
+                        draw_bc_icon(mut v, "i", if tr.muted { .Silencio } else { .Sonido }, 12.0, ic_col, false)
+                    } else {
+                        v.on_click(.ToggleTrackHidden { kind: track_kind, idx: track_idx })
+                        draw_bc_icon(mut v, "i", if tr.hidden { .Ocultar } else { .Ver }, 12.0, ic_col, false)
+                    }
+                }
+            }
+        }
+
+        let lane_st = v.style(ui.Style { bg: .Some(pal.lane), radius: 5.0, clip_children: true })
+        v.stack("lane", ui.Box { w: .Fill, h: .Fill, style: lane_st }) { mut v =>
+            v.col("lane_bg", ui.Box { w: .Fill, h: .Fill }) { mut _v => }
+            v.on_input { move e =>
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(.BeginMarquee {
+                        x: e.rect.x + e.x, y: e.rect.y + e.y, add: e.mods.cmd || e.mods.shift
+                        lane_x0: e.rect.x - scroll_px, tracks_y0: e.rect.y - track_y_offset, lane_w, total_ms
+                    })
+                    .Move => if s.marquee_active { .Send(.UpdateMarquee { x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass }
+                    .Up { button: .Left } | .Cancel => if s.marquee_active { .Send(.EndMarquee) } else { .Pass }
+                    .Down { button: .Right, .. } => .Send(.OpenClipContextMenu { id: 0u64, x: e.rect.x + e.x, y: e.rect.y + e.y })
+                    .Wheel { dx, dy, precise } => {
+                        if e.mods.cmd || e.mods.opt {
+                            let f = if precise { std.f32.exp(std.f32.clamp(dy * 0.015, -0.35, 0.35)) }
+                                    else if dy > 0.0 { 1.24 } else { 1.0 / 1.24 }
+                            let au = std.f32.clamp(e.x / std.f32.max(vis_w, 1.0), 0.0, 1.0)
+                            .Send(.ZoomAt { factor: f, anchor_u: au })
+                        } else if dx.abs() > 0.4 {
+                            .Send(.PanTimelinePx { delta_px: -dx * (if precise { 1.5 } else { 28.0 }), lane_w })
+                        } else if e.mods.shift && dy.abs() > 0.4 {
+                            .Send(.PanTimelinePx { delta_px: -dy * (if precise { 1.5 } else { 28.0 }), lane_w })
+                        } else { .Pass }
+                    }
+                    _ => .Pass
+                }
+            }
+
+            let multi_count = selected_clip_count(s)
+            for ci in 0..tr.clips.len() {
+                let c = tr.clips[ci]
+                let raw_x = (c.range.start.to_ms().to_f32() / total_ms.to_f32()) * lane_w - scroll_px
+                let raw_w = std.f32.max((c.range.duration.to_ms().to_f32() / total_ms.to_f32()) * lane_w - 2.0, 24.0)
+                if raw_x + raw_w < 0.0 || raw_x > vis_w { continue }
+                let x_pt = std.f32.max(raw_x, 0.0)
+                let left_cut = x_pt - raw_x
+                let w_pt = std.f32.min(std.f32.max(raw_w - left_cut, 6.0), vis_w - x_pt + 24.0)
+                let is_sel = is_clip_selected(s, c.id)
+                let show_handles = is_sel && multi_count <= 1u64 && !tr.locked
+                let show_left_handle = show_handles && left_cut < 1.0
+                let show_right_handle = show_handles && (raw_x + raw_w <= vis_w + 1.0)
+                let bg = match c.kind { .Title | .Sticker => pal.track_title, .Audio => pal.track_audio, .Adjustment => pal.raised, _ => pal.clip }
+                let fg = match c.kind { .Title | .Sticker => pal.track_title_ink, .Audio => pal.track_audio_ink, _ => pal.ink }
+                let pos_st = v.style(ui.Style { pad: ui.Insets { left: x_pt, top: 0.0, right: 0.0, bottom: 0.0 } })
+                let c_id = c.id; let c_start_ms = c.range.start.to_ms(); let c_dur_ms = c.range.duration.to_ms()
+
+                v.row_ix(ci, ui.Box { w: .Fill, h: .Fill, style: pos_st }) { mut v =>
+                    let clip_st = v.style(ui.Style {
+                        bg: .Some(bg), opacity: if c.disabled { 0.36 } else { 1.0 }, radius: 6.0
+                        border: if is_sel { .Some(pal.crimson) } else { .None }, border_w: if is_sel { 2.0 } else { 0.0 }
+                        clip_children: true
+                    })
+                    v.stack("clip", ui.Box { w: .Fixed { pt: w_pt }, h: .Fill, style: clip_st }) { mut v =>
+                        if c.kind is .Audio && !peaks.is_empty() {
+                            v.canvas("wave", ui.Size { w: w_pt, h: h_pt }) { mut cv, _ =>
+                                paint_filled_waveform(mut cv, peaks, w_pt, h_pt, false, pal.track_audio_ink.with_alpha(0.68))
+                                // Draw Sand beat ticks on Marea baja when `Marcar los pulsos` is active!
+                                if draw_beats {
+                                    let max_b = std.num.min<u64>(s.proj.beat_times_ms.len(), 60u64)
+                                    for bi in 0..max_b {
+                                        let bx = ((s.proj.beat_times_ms[bi] - c_start_ms).to_f32() / std.f32.max(c_dur_ms.to_f32(), 1.0)) * raw_w - left_cut
+                                        if bx > 2.0 && bx < w_pt - 2.0 {
+                                            cv.line(ui.canvas.Pt.new(bx, 1.0), ui.canvas.Pt.new(bx, 6.0), ui.canvas.StrokeStyle { width: 1.5, ink: pal.sand })
+                                        }
+                                    }
+                                }
+                            }
+                            v.decorative()
+                        }
+
+                        if c.kind is .Video && h_pt >= 28.0 {
+                            let th_slot = thumb_slot_for_asset_id(s, c.asset_id)
+                            let strip_top: f32 = if h_pt >= 44.0 { 16.0 } else { 12.0 }
+                            let strip_h = h_pt - strip_top
+                            let strip_pad = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: strip_top, right: 0.0, bottom: 0.0 } })
+                            if track_kind == 2u8 {
+                                // Real multi-frame V1 filmstrip: each visible tile shows its OWN real decoded frame!
+                                // At full frame-level zoom, `tile_w == px_per_frame` (1 tile = 1 exact video frame!).
+                                let tile_w = v1_filmstrip_tile_w(vis_w, px_per_frame)
+                                let first_ti = std.f32.floor(left_cut / tile_w).to_u64()
+                                let first_rem = std.f32.max(left_cut - first_ti.to_f32() * tile_w, 0.0)
+                                let first_w = std.f32.max(tile_w - first_rem, 4.0)
+                                v.row("strip", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: strip_pad }) { mut v =>
+                                    let drawn: f32 = 0.0
+                                    let idx: u64 = 0u64
+                                    while drawn < w_pt && idx < 22u64 {
+                                        let ti = first_ti + idx
+                                        let want_w = if idx == 0u64 { first_w } else { tile_w }
+                                        let slot_w = std.f32.min(want_w, std.f32.max(w_pt - drawn, 4.0))
+                                        let img_w = std.f32.max(slot_w - 1.0, 2.0)
+                                        let slot = filmstrip_slot_for(s, c.id, ti, th_slot)
+                                        v.image("f_${idx}", ui.Size { w: img_w, h: strip_h }, ui.ImageId.external(ui.ExternalSlot { raw: slot }))
+                                        drawn += slot_w
+                                        idx += 1u64
+                                    }
+                                }
+                                // Subtle vertical frame-boundary ticks inside V1 when zoomed to medium-high frame detail
+                                if px_per_frame >= 16.0 && tile_w > px_per_frame * 1.15 {
+                                    let fg_pad = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: strip_top, right: 0.0, bottom: 0.0 } })
+                                    v.col("strip_fgrid", ui.Box { w: .Fill, h: .Fill, style: fg_pad }) { mut v =>
+                                        v.decorative()
+                                        v.canvas("fg_cv", ui.Size { w: w_pt, h: strip_h }) { mut cv, _ =>
+                                            let first_f = std.f32.ceil(left_cut / px_per_frame)
+                                            let fx = first_f * px_per_frame - left_cut
+                                            let guard: u64 = 0u64
+                                            while fx < w_pt && guard < 120u64 {
+                                                if fx > 1.0 {
+                                                    cv.line(ui.canvas.Pt.new(fx, 0.0), ui.canvas.Pt.new(fx, strip_h), ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(0x000000u32, 0.28) })
+                                                }
+                                                fx += px_per_frame
+                                                guard += 1u64
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                let tile_w = strip_h * 1.65
+                                v.row("strip", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: strip_pad }) { mut v =>
+                                    let tiles = std.num.clamp<u64>((w_pt / tile_w).to_u64() + 1u64, 1u64, 24u64)
+                                    for ti in 0..tiles {
+                                        v.image("f_${ti}", ui.Size { w: tile_w, h: strip_h }, ui.ImageId.external(ui.ExternalSlot { raw: th_slot }))
+                                    }
+                                }
+                            }
+                        }
+
+                        let h_pad = v.style(ui.Style { pad: ui.Insets.xy(if show_left_handle { 13.0 } else { 7.0 }, 2.0), clip_children: true })
+                        v.row("chead", ui.Box { w: .Fill, h: .Fixed { pt: 15.0 }, justify: .SpaceBetween, align: .Center, style: h_pad }) { mut v =>
+                            let raw_n = if c.disabled { "${c.name} (off)" } else { c.name.clone() }
+                            let disp_name = if w_pt < 126.0 { trunc_utf8(raw_n, 11u64) } else { raw_n }
+                            v.text("cn", disp_name, v.style(ui.Style { color: .Some(fg), font: font_clip() }))
+                            if w_pt > 86.0 {
+                                v.text("cd", fmt_sec(c.range.duration.to_ms()), v.style(ui.Style { color: .Some(fg.with_alpha(0.8)), font: font_ruler() }))
+                            }
+                        }
+
+                        if show_left_handle {
+                            let edge_st = v.style(ui.Style { bg: .Some(pal.crimson) })
+                            v.col("hl", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: edge_st }) { mut v =>
+                                v.on_drag { ev =>
+                                    match ev.kind {
+                                        .Start => .Some(.BeginTrimIn { id: c_id })
+                                        .Move => {
+                                            let d_ms = std.f64.round((((ev.x - ev.start_x) / std.f32.max(lane_w, 1.0)).to_f64()) * total_ms.to_f64()).to_i64()
+                                            .Some(.DragTrimInDelta { id: c_id, delta_ms: d_ms })
+                                        }
+                                        _ => .None
+                                    }
+                                }
+                                v.rect("gl", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(pal.on_crimson), radius: 1.0 }) })
+                            }
+                        }
+                        if show_right_handle {
+                            let edge_st = v.style(ui.Style { bg: .Some(pal.crimson) })
+                            let hr_pad = v.style(ui.Style { pad: ui.Insets { left: std.f32.max(w_pt - 10.0, 0.0), top: 0.0, right: 0.0, bottom: 0.0 } })
+                            v.row("hr_pos", ui.Box { w: .Fill, h: .Fill, style: hr_pad }) { mut v =>
+                                v.col("hr", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fill, align: .Center, justify: .Center, style: edge_st }) { mut v =>
+                                    v.on_drag { ev =>
+                                        match ev.kind {
+                                            .Start => .Some(.BeginTrimOut { id: c_id })
+                                            .Move => {
+                                                let d_ms = std.f64.round((((ev.x - ev.start_x) / std.f32.max(lane_w, 1.0)).to_f64()) * total_ms.to_f64()).to_i64()
+                                                .Some(.DragTrimOutDelta { id: c_id, delta_ms: d_ms })
+                                            }
+                                            _ => .None
+                                        }
+                                    }
+                                    v.rect("gr", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(pal.on_crimson), radius: 1.0 }) })
+                                }
+                            }
+                        }
+                    }
+                    v.on_input { move e =>
+                        match e.kind {
+                            .Down { button: .Left, .. } => {
+                                if s.blade_mode {
+                                    let r = std.f32.clamp((e.x - x_pt + left_cut) / std.f32.max(raw_w, 1.0), 0.02, 0.98)
+                                    let at_ms = c_start_ms + std.f64.round(c_dur_ms.to_f64() * r.to_f64()).to_i64()
+                                    .Send(.BladeSplitClip { id: c_id, at_ms })
+                                } else if e.mods.cmd || e.mods.shift {
+                                    .Send(.ToggleSelectClip { id: c_id })
+                                } else {
+                                    .Send(.BeginClipPress { id: c_id, screen_x: e.rect.x + e.x, lane_w, total_ms })
+                                }
+                            }
+                            .Move => if s.drag_clip_id == c_id { .Send(.DragClipMove { screen_x: e.rect.x + e.x }) } else { .Pass }
+                            .Up { button: .Left } | .Cancel => if s.drag_clip_id == c_id { .Send(.EndClipPress { id: c_id }) } else { .Pass }
+                            .Down { button: .Right, .. } => .Send(.OpenClipContextMenu { id: c_id, x: e.rect.x + e.x, y: e.rect.y + e.y })
+                            .Wheel { dx, dy, precise } => {
+                                if e.mods.cmd || e.mods.opt {
+                                    let f = if precise { std.f32.exp(std.f32.clamp(dy * 0.015, -0.35, 0.35)) }
+                                            else if dy > 0.0 { 1.24 } else { 1.0 / 1.24 }
+                                    let au = std.f32.clamp(e.x / std.f32.max(vis_w, 1.0), 0.0, 1.0)
+                                    .Send(.ZoomAt { factor: f, anchor_u: au })
+                                } else if dx.abs() > 0.4 {
+                                    .Send(.PanTimelinePx { delta_px: -dx * (if precise { 1.5 } else { 28.0 }), lane_w })
+                                } else if e.mods.shift && dy.abs() > 0.4 {
+                                    .Send(.PanTimelinePx { delta_px: -dy * (if precise { 1.5 } else { 28.0 }), lane_w })
+                                } else { .Pass }
+                            }
+                            _ => .Pass
+                        }
+                    }
+                }
+
+                if track_kind == 2u8 && ci > 0u64 && c.transition_in > 0u8 && raw_x >= 0.0 && raw_x <= vis_w {
+                    let tr_pad = v.style(ui.Style { pad: ui.Insets { left: std.f32.max(raw_x - 10.0, 0.0), top: std.f32.max((h_pt - 18.0) * 0.5, 0.0), right: 0.0, bottom: 0.0 } })
+                    v.row("tr_${ci}", ui.Box { w: .Fill, h: .Fill, style: tr_pad }) { mut v =>
+                        let b_st = v.style(ui.Style { bg: .Some(pal.ink), radius: 4.0 })
+                        v.col("tb", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center, style: b_st }) { mut v =>
+                            v.on_click(.CycleTransition { id: c_id })
+                            draw_bc_icon(mut v, "ti", .Transicion, 12.0, pal.surface, true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

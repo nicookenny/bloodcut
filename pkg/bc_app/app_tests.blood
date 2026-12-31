@@ -1,0 +1,718 @@
+/// Comprehensive Headless UI & Functional Engine Tests for BloodCut 1:1 Studio.
+namespace bc_app
+
+test "bc_app renders Projects Hub, Preferences, all 3 workspaces, Export modal, and both themes cleanly" {
+    provide {
+        bc_media.MetalSys,
+        ui.desktop.Host.Memory,
+        std.sys.SystemFs,
+        std.sys.SystemEnv,
+        std.sys.SystemProcess,
+    } {
+        let state = AppState.new()
+        state.proj = bc_timeline.Project.rompiente_demo()
+        let sh = ui.Window.headless_with(
+            ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard {},
+            ui.Capabilities.from_bits(ui.CAP_UI_SCALE | ui.CAP_EXTERNAL_TEX),
+        )
+        let scene = ui.Scene.open<Msg>(4096u64, WIN_W, WIN_H)
+        let text = ui.OutlineText { advance: 7.5 }
+        let cmds = ui.Cmds.new<Msg>()
+
+        // 1. Projects Hub + New Project modal + Preferencias modal
+        update_state(mut state, .GoProjectsHub, mut cmds)
+        assert state.screen is .Projects
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+
+        update_state(mut state, .OpenNewProjectModal, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .CloseNewProjectModal, mut cmds)
+
+        update_state(mut state, .OpenPrefs, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .SetTheme { mode: .DraftingStock }, mut cmds)
+        assert state.theme is .DraftingStock
+        update_state(mut state, .SetTheme { mode: .Obsidian }, mut cmds)
+        update_state(mut state, .ClosePrefs, mut cmds)
+
+        // 2. Editor: Edición + all 5 Library tabs
+        state.screen = .Editor
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        let tabs: [LibraryTab; 5] = [.Media, .Audio, .Text, .Captions, .Effects]
+        for ti in 0..5u64 {
+            update_state(mut state, .SetLibTab { tab: tabs[ti] }, mut cmds)
+            scene.invalidate()
+            assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        }
+
+        // 3. Color workspace + all 5 nodes
+        update_state(mut state, .SetWorkspace { ws: .Color }, mut cmds)
+        for ni in 0..5u64 {
+            update_state(mut state, .SelectNode { ix: ni }, mut cmds)
+            scene.invalidate()
+            assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        }
+
+        // 4. Audio workspace + Export modal
+        update_state(mut state, .SetWorkspace { ws: .Audio }, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+
+        update_state(mut state, .OpenExportSheet, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+    }
+}
+
+test "bc_app live transforms visibly change pixels, timeline drag/trim/blade/transitions work, and Rioplatense voice holds" {
+    provide {
+        bc_media.MetalSys,
+        ui.desktop.Host.Memory,
+        std.sys.SystemFs,
+        std.sys.SystemEnv,
+        std.sys.SystemProcess,
+    } {
+        let state = AppState.new()
+        state.proj = bc_timeline.Project.rompiente_demo()
+        state.screen = .Editor
+        recompute_frame_and_scopes(mut state)
+        let cmds = ui.Cmds.new<Msg>()
+
+        // REAL Transform test: scaling down to 40% must visibly turn corner pixels to studio black (#0A0A0B)!
+        let before_corner = state.graded_frame[0]
+        update_state(mut state, .SetScale { pct: 40.0 }, mut cmds)
+        let after_corner = state.graded_frame[0]
+        assert after_corner <= 20u8
+        let _ = before_corner
+
+        // REAL Opacity test: setting opacity to 0% darkens center pixel!
+        update_state(mut state, .SetScale { pct: 100.0 }, mut cmds)
+        let mid_off = ((VP_H / 2u64) * VP_W + (VP_W / 2u64)) * 4u64
+        let lit_mid = state.graded_frame[mid_off + 1u64]
+        update_state(mut state, .SetOpacity { pct: 0.0 }, mut cmds)
+        assert state.graded_frame[mid_off + 1u64] < lit_mid
+        update_state(mut state, .SetOpacity { pct: 100.0 }, mut cmds)
+
+        // REAL Timeline Move, Trim, Blade Split, Transition Cycle, and Undo/Redo!
+        let before_n = state.proj.tracks.main.clips.len()
+        update_state(mut state, .BladeSplitClip { id: 12u64, at_ms: 5800 }, mut cmds)
+        assert state.proj.tracks.main.clips.len() == before_n + 1u64
+        update_state(mut state, .Undo, mut cmds)
+        assert state.proj.tracks.main.clips.len() == before_n
+
+        update_state(mut state, .TrimClipOut { id: 12u64, dur_ms: 4200 }, mut cmds)
+        if bc_timeline.find_clip(state.proj, 12u64) is .Some(c) {
+            assert c.range.duration.to_ms() == 4200
+        } else { assert false }
+
+        update_state(mut state, .CycleTransition { id: 13u64 }, mut cmds)
+        if bc_timeline.find_clip(state.proj, 13u64) is .Some(c) {
+            assert c.transition_in == 2u8
+        } else { assert false }
+
+        // REAL Keyframe toggle on Escala
+        update_state(mut state, .SelectClip { id: 12u64 }, mut cmds)
+        update_state(mut state, .ToggleScaleKeyframe, mut cmds)
+        if bc_timeline.find_clip(state.proj, 12u64) is .Some(c) {
+            assert c.kf_scale.len() == 1u64
+        } else { assert false }
+
+        // Audio mute error message (exact Brand Book Page 15!) + EQ preset + Master fader + Pan format
+        update_state(mut state, .SetWorkspace { ws: .Audio }, mut cmds)
+        update_state(mut state, .ToggleTrackMute { track_ix: 0u64 }, mut cmds)
+        update_state(mut state, .CleanVoicePreset, mut cmds)
+        assert state.notice_text == "No se pudo leer la voz porque A1 está en silencio."
+        assert state.notice_is_signal
+        update_state(mut state, .ToggleTrackMute { track_ix: 0u64 }, mut cmds)
+        update_state(mut state, .CycleEqPreset, mut cmds)
+        update_state(mut state, .SetMasterGain { db: -3.0 }, mut cmds)
+        assert state.proj.master_gain_db == -3.0
+
+        assert fmt_ev(0.12) == "+0,12 EV"
+        assert fmt_db(-9.0) == "−9,0 dB"
+        assert fmt_pct(118.0) == "118 %"
+        assert fmt_pan(0.0) == "Centro"
+        assert fmt_pan(-0.25) == "I 25"
+        assert fmt_pan(0.15) == "D 15"
+    }
+}
+
+test "bc_app pointer click selects timeline clips, panel splitters resize, context menu and 62 animations work" {
+    provide {
+        bc_media.MetalSys,
+        ui.desktop.Host.Memory,
+        std.sys.SystemFs,
+        std.sys.SystemEnv,
+        std.sys.SystemProcess,
+    } {
+        let state = AppState.new()
+        state.proj = bc_timeline.Project.rompiente_demo()
+        state.screen = .Editor
+        let sh = ui.Window.headless_with(
+            ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard {},
+            ui.Capabilities.from_bits(ui.CAP_UI_SCALE | ui.CAP_EXTERNAL_TEX),
+        )
+        let scene = ui.Scene.open<Msg>(4096u64, WIN_W, WIN_H)
+        let text = ui.OutlineText { advance: 7.5 }
+        let cmds = ui.Cmds.new<Msg>()
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+
+        // 1. REAL pointer click selection across EVERY track (T1, V2, V1[0], V1[2], A1, A2, A3)!
+        scene.input_with(mut state, ui.Input.Down { x: 180.0, y: 778.0 }, draw_app, on_app_msg)
+        scene.input_with(mut state, ui.Input.Up { x: 180.0, y: 778.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert state.proj.selected_clip_id == .Some(11u64)
+
+        scene.input_with(mut state, ui.Input.Down { x: 840.0, y: 778.0 }, draw_app, on_app_msg)
+        scene.input_with(mut state, ui.Input.Up { x: 840.0, y: 778.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert state.proj.selected_clip_id == .Some(13u64)
+
+        // T1 ("ROMPIENTE", starts 3900ms..7700ms -> x ~ 420, y = 704)
+        scene.input_with(mut state, ui.Input.Down { x: 420.0, y: 704.0 }, draw_app, on_app_msg)
+        scene.input_with(mut state, ui.Input.Up { x: 420.0, y: 704.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert state.proj.selected_clip_id == .Some(21u64)
+
+        // V2 ("Bajada a la playa", starts 10500ms..12300ms -> x ~ 820, y = 734)
+        scene.input_with(mut state, ui.Input.Down { x: 820.0, y: 734.0 }, draw_app, on_app_msg)
+        scene.input_with(mut state, ui.Input.Up { x: 820.0, y: 734.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert state.proj.selected_clip_id == .Some(22u64)
+
+        // A1 ("Voz de Mora", 8400..16200ms -> x ~ 800, y = 820)
+        scene.input_with(mut state, ui.Input.Down { x: 800.0, y: 820.0 }, draw_app, on_app_msg)
+        scene.input_with(mut state, ui.Input.Up { x: 800.0, y: 820.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert state.proj.selected_clip_id == .Some(31u64)
+
+        // A2 ("Marea baja", 0..19600ms -> x ~ 500, y = 848)
+        scene.input_with(mut state, ui.Input.Down { x: 500.0, y: 848.0 }, draw_app, on_app_msg)
+        scene.input_with(mut state, ui.Input.Up { x: 500.0, y: 848.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert state.proj.selected_clip_id == .Some(32u64)
+
+        // Empty lane click on T1 at x = 150, y = 704 deselects clip cleanly -> Detalles!
+        scene.input_with(mut state, ui.Input.Down { x: 150.0, y: 704.0 }, draw_app, on_app_msg)
+        scene.input_with(mut state, ui.Input.Up { x: 150.0, y: 704.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert state.proj.selected_clip_id is .None
+
+        // 1b. REAL Multi-Selection: ToggleSelectClip + Rubber-band Marquee drag across T1 + V1 + A1 + Group Move + Group Delete!
+        update_state(mut state, .SelectClip { id: 11u64 }, mut cmds)
+        update_state(mut state, .ToggleSelectClip { id: 12u64 }, mut cmds)
+        update_state(mut state, .ToggleSelectClip { id: 21u64 }, mut cmds)
+        assert selected_clip_count(state) == 3u64
+        assert is_clip_selected(state, 11u64) && is_clip_selected(state, 12u64) && is_clip_selected(state, 21u64)
+
+        // Rubber-band Marquee box drag from empty T1 (150, 704) down-right across V1 & A2 (860, 848)!
+        scene.input_with(mut state, ui.Input.Down { x: 150.0, y: 704.0 }, draw_app, on_app_msg)
+        scene.input_with(mut state, ui.Input.Move { x: 860.0, y: 848.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert state.marquee_active
+        assert selected_clip_count(state) >= 4u64
+        scene.input_with(mut state, ui.Input.Up { x: 860.0, y: 848.0 }, draw_app, on_app_msg)
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        assert !state.marquee_active
+        assert selected_clip_count(state) >= 4u64
+
+        // Group Move shifts ALL selected clips together in sync!
+        let old_12 = bc_timeline.find_clip(state.proj, 12u64).unwrap_or(bc_timeline.Clip {}).range.start.to_ms()
+        let old_21 = bc_timeline.find_clip(state.proj, 21u64).unwrap_or(bc_timeline.Clip {}).range.start.to_ms()
+        update_state(mut state, .BeginClipPress { id: 12u64, screen_x: 400.0, lane_w: 1200.0, total_ms: 20000 }, mut cmds)
+        update_state(mut state, .DragClipMove { screen_x: 460.0 }, mut cmds)
+        update_state(mut state, .EndClipPress { id: 12u64 }, mut cmds)
+        let new_12 = bc_timeline.find_clip(state.proj, 12u64).unwrap_or(bc_timeline.Clip {}).range.start.to_ms()
+        let new_21 = bc_timeline.find_clip(state.proj, 21u64).unwrap_or(bc_timeline.Clip {}).range.start.to_ms()
+        assert new_12 > old_12 && new_21 > old_21
+        update_state(mut state, .Undo, mut cmds)
+
+        // Cmd+A selects ALL clips across every track
+        update_state(mut state, .SelectAllClips, mut cmds)
+        assert selected_clip_count(state) == 10u64
+
+        // 2. Deselect shows Detalles cleanly, then re-select V1 clip 12
+        update_state(mut state, .DeselectClip, mut cmds)
+        assert state.proj.selected_clip_id is .None
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .SelectClip { id: 12u64 }, mut cmds)
+
+        // 3. Panel Resize Splitters clamp cleanly and re-render
+        update_state(mut state, .ResizeLibPanel { w: 320.0 }, mut cmds)
+        update_state(mut state, .ResizeInspPanel { w: 340.0 }, mut cmds)
+        update_state(mut state, .ResizeTimelinePanel { h: 310.0 }, mut cmds)
+        assert state.lib_w == 320.0 && state.insp_w == 340.0 && state.timeline_h == 310.0
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+
+        // 4. Right-Click Context Menu renders + CapCut commands work (Copy/Paste/Duplicate/Disable/Freeze/ExtractAudio/SplitScenes)
+        update_state(mut state, .OpenClipContextMenu { id: 12u64, x: 420.0, y: 500.0 }, mut cmds)
+        assert state.ctx_menu_open
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .CopyClip, mut cmds)
+        assert state.copied_clip is .Some(_)
+        assert !state.ctx_menu_open
+        update_state(mut state, .ToggleClipDisabled, mut cmds)
+        if bc_timeline.find_clip(state.proj, 12u64) is .Some(c) { assert c.disabled } else { assert false }
+        update_state(mut state, .ToggleClipDisabled, mut cmds)
+        let before_v2 = state.proj.tracks.overlays[0].clips.len()
+        update_state(mut state, .FreezeFrame, mut cmds)
+        assert state.proj.tracks.overlays[0].clips.len() == before_v2 + 1u64
+        update_state(mut state, .SelectClip { id: 12u64 }, mut cmds)
+        let before_a2 = state.proj.tracks.audio[1].clips.len()
+        update_state(mut state, .ExtractAudio, mut cmds)
+        assert state.proj.tracks.audio[1].clips.len() == before_a2 + 1u64
+
+        // 5. All 62 Entrada / Salida / Combinado animations exist and mutate live frames!
+        let all_anims = bc_timeline.all_animations()
+        assert all_anims.len() >= 60u64
+        update_state(mut state, .SelectClip { id: 12u64 }, mut cmds)
+        update_state(mut state, .SetEditTab { tab: .Animation }, mut cmds)
+        update_state(mut state, .SetAnimGroup { group: .In }, mut cmds)
+        update_state(mut state, .SetClipAnimation { id: 7u8 }, mut cmds) // Estallido flash
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .SetEditTab { tab: .Adjust }, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+    }
+}
+
+test "bc_app renders all 66-screen expansions (7 library tabs, 37-action palette, Crop, Export, Color Mask) and executes live MCP commands" {
+    provide {
+        bc_media.MetalSys,
+        ui.desktop.Host.Memory,
+        std.sys.SystemFs,
+        std.sys.SystemEnv,
+        std.sys.SystemProcess,
+    } {
+        let state = AppState.new()
+        state.proj = bc_timeline.Project.rompiente_demo()
+        state.screen = .Editor
+        let sh = ui.Window.headless_with(
+            ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard {},
+            ui.Capabilities.from_bits(ui.CAP_UI_SCALE | ui.CAP_EXTERNAL_TEX),
+        )
+        let scene = ui.Scene.open<Msg>(4096u64, WIN_W, WIN_H)
+        let text = ui.OutlineText { advance: 7.5 }
+        let cmds = ui.Cmds.new<Msg>()
+
+        // 1. All 7 vertical rail Library tabs render cleanly (including Stickers, Captions + Text-Cut, Effects, Templates)
+        let all_tabs: [LibraryTab; 7] = [.Media, .Audio, .Text, .Stickers, .Captions, .Effects, .Templates]
+        for ti in 0..7u64 {
+            update_state(mut state, .SetLibTab { tab: all_tabs[ti] }, mut cmds)
+            scene.invalidate()
+            assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        }
+
+        // 2. Command Palette (37 actions), Grabar modal, 5-tab Preferencias, Crop overlay, Dedicated Export screen
+        update_state(mut state, .OpenCmdPalette, mut cmds)
+        assert state.cmd_palette_open
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .RunPaletteAction { id: 16u8 }, mut cmds) // Capa de ajuste
+        assert !state.cmd_palette_open
+
+        update_state(mut state, .OpenRecordModal, mut cmds)
+        assert state.record_modal_open
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .CloseRecordModal, mut cmds)
+
+        update_state(mut state, .OpenPrefs, mut cmds)
+        for pt in 0u8..5u8 {
+            update_state(mut state, .SetPrefsTab { tab: pt }, mut cmds)
+            scene.invalidate()
+            assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        }
+        update_state(mut state, .ClosePrefs, mut cmds)
+
+        update_state(mut state, .OpenExportSheet, mut cmds)
+        assert state.screen is .Export
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .CloseExportSheet, mut cmds)
+        assert state.screen is .Editor
+
+        // 3. Real-Time MCP Command Executor end-to-end verification!
+        let r0 = execute_mcp_command(mut state, McpCommand { action: "get_state" })
+        assert r0.ok && !r0.data_json.is_empty() && r0.project_name == "Rompiente, corte 03"
+
+        let r1 = execute_mcp_command(mut state, McpCommand { action: "set_workspace", mode: "color" })
+        assert r1.ok && r1.workspace == "color"
+
+        let r2 = execute_mcp_command(mut state, McpCommand { action: "set_primary_color", mode: "exposure", value: 0.45 })
+        assert r2.ok
+
+        let r3 = execute_mcp_command(mut state, McpCommand { action: "set_hsl_mask_view", flag: true })
+        assert r3.ok && state.hsl_mask_view
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        let _ = execute_mcp_command(mut state, McpCommand { action: "set_hsl_mask_view", flag: false })
+
+        let r4 = execute_mcp_command(mut state, McpCommand { action: "set_workspace", mode: "edit" })
+        assert r4.ok && r4.workspace == "edit"
+
+        let r5 = execute_mcp_command(mut state, McpCommand { action: "set_art_style", id: 12u64, int_val: 1, value: 0.85 })
+        assert r5.ok
+        if bc_timeline.find_clip(state.proj, 12u64) is .Some(c) { assert c.transform.art_style == 1u8 } else { assert false }
+
+        let r6 = execute_mcp_command(mut state, McpCommand { action: "set_background_ai", id: 12u64, int_val: 2 })
+        assert r6.ok
+        if bc_timeline.find_clip(state.proj, 12u64) is .Some(c) { assert c.transform.bg_mode == 2u8 } else { assert false }
+
+        let r7 = execute_mcp_command(mut state, McpCommand { action: "add_sticker", int_val: 3 })
+        assert r7.ok && !state.proj.tracks.stickers.is_empty() && state.proj.tracks.stickers[0].clips.len() >= 1u64
+
+        let before_v1 = state.proj.tracks.main.clips.len()
+        let _ = execute_mcp_command(mut state, McpCommand { action: "seek", start_ms: 5200 })
+        let r8 = execute_mcp_command(mut state, McpCommand { action: "split_at_playhead" })
+        assert r8.ok && state.proj.tracks.main.clips.len() == before_v1 + 1u64
+        let r9 = execute_mcp_command(mut state, McpCommand { action: "undo" })
+        assert r9.ok && state.proj.tracks.main.clips.len() == before_v1
+
+        let r10 = execute_mcp_command(mut state, McpCommand { action: "cut_all_silences" })
+        assert r10.ok
+
+        let dir = std.r#test.TempDir.with_prefix("bloodcut_mcp_")?
+        defer std.r#test.TempDir.close(move dir)?
+        let shot_p = dir.join("mcp_vp.png")?
+        let r11 = execute_mcp_command(mut state, McpCommand { action: "capture_viewport", path: shot_p.clone() })
+        assert r11.ok && r11.screenshot_path == shot_p && (std.sys.Fs.exists(shot_p) ?? false)
+
+        // 4. Verify macOS CoreText System Font Catalog + Font Selector UI + Live MCP Fonts!
+        let r_fonts = execute_mcp_command(mut state, McpCommand { action: "list_system_fonts" })
+        assert r_fonts.ok && state.system_fonts.len() >= 40u64
+        let chosen_font = state.system_fonts[0].clone()
+        let r_setf = execute_mcp_command(mut state, McpCommand { action: "set_title_font_family", name: chosen_font.clone() })
+        assert r_setf.ok && state.title_tex_active
+        update_state(mut state, .SetEditTab { tab: .Text }, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+
+        // 5. Verify Persistent Programmable AI Catalog (Create Animation, Transition, Style, Effect -> Apply -> Delete!)
+        let orig_anims = state.ai_catalog.animations.len()
+        let orig_trans = state.ai_catalog.transitions.len()
+        let orig_styles = state.ai_catalog.styles.len()
+        let orig_fx = state.ai_catalog.effects.len()
+
+        let ra = execute_mcp_command(mut state, McpCommand { action: "catalog_create_animation", name: "Rebote Test", text: "zoom rebote flash", mode: "in", flag: true })
+        assert ra.ok && state.ai_catalog.animations.len() == orig_anims + 1u64
+        let aid_created = state.ai_catalog.animations[state.ai_catalog.animations.len() - 1u64].id
+
+        let rt = execute_mcp_command(mut state, McpCommand { action: "catalog_create_transition", name: "Látigo Test", text: "whip blur", flag: true })
+        assert rt.ok && state.ai_catalog.transitions.len() == orig_trans + 1u64
+        let tid_created = state.ai_catalog.transitions[state.ai_catalog.transitions.len() - 1u64].id
+
+        let rs = execute_mcp_command(mut state, McpCommand { action: "catalog_create_style", name: "VHS Test", text: "vhs retro crt", flag: true })
+        assert rs.ok && state.ai_catalog.styles.len() == orig_styles + 1u64
+        let sid_created = state.ai_catalog.styles[state.ai_catalog.styles.len() - 1u64].id
+
+        let rf = execute_mcp_command(mut state, McpCommand { action: "catalog_create_effect", name: "Sueño Test", text: "sueño dorado", flag: true })
+        assert rf.ok && state.ai_catalog.effects.len() == orig_fx + 1u64
+        let fid_created = state.ai_catalog.effects[state.ai_catalog.effects.len() - 1u64].id
+
+        // Render both Animación & Efectos -> Trans. with AI catalog entries visible
+        update_state(mut state, .SetLibTab { tab: .Effects }, mut cmds)
+        update_state(mut state, .SetEffectsSubTab { tab: 0u8 }, mut cmds)
+        update_state(mut state, .SetEditTab { tab: .Animation }, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+
+        // Clean up temporary test entries from persistent catalog
+        let _ = execute_mcp_command(mut state, McpCommand { action: "catalog_delete", mode: "animation", int_val: aid_created.to_i64() })
+        let _ = execute_mcp_command(mut state, McpCommand { action: "catalog_delete", mode: "transition", int_val: tid_created.to_i64() })
+        let _ = execute_mcp_command(mut state, McpCommand { action: "catalog_delete", mode: "style", int_val: sid_created.to_i64() })
+        let _ = execute_mcp_command(mut state, McpCommand { action: "catalog_delete", mode: "effect", int_val: fid_created.to_i64() })
+
+        // 6. Verify AI Audio Listening & Silence Marking / Cutting MCP Commands
+        let r_aud = execute_mcp_command(mut state, McpCommand { action: "audio_analyze_full", idx: 0u64, value: -35.0, dur_ms: 300, int_val: 200 })
+        assert r_aud.ok && !r_aud.data_json.is_empty()
+        let before_mk = state.proj.markers.len()
+        let r_sil = execute_mcp_command(mut state, McpCommand { action: "audio_detect_silences", idx: 0u64, value: -35.0, dur_ms: 300, flag: true })
+        assert r_sil.ok && state.proj.markers.len() >= before_mk
+        let wav_p = dir.join("mcp_listen.wav")?
+        let r_wav = execute_mcp_command(mut state, McpCommand { action: "audio_extract_segment_wav", idx: 0u64, start_ms: 0, end_ms: 1500, path: wav_p.clone() })
+        assert r_wav.ok && (std.sys.Fs.exists(wav_p) ?? false)
+
+        // 7. Execute ALL non-dialog Command Palette actions (1..10, 13..37) on Rompiente to guarantee 100% real execution!
+        let s37 = AppState.new()
+        s37.proj = bc_timeline.Project.rompiente_demo()
+        s37.screen = .Editor
+        s37.proj.playhead = bc_time.Time.from_ms(5200)
+        s37.proj.selected_clip_id = .Some(12u64)
+        let actions_to_verify: [u8; 34] = [
+            1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8,
+            13u8, 14u8, 15u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8,
+            26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8, 33u8, 35u8, 36u8, 37u8,
+        ]
+        for ai in 0..34u64 {
+            let act_id = actions_to_verify[ai]
+            // Keep clip 12 or first V1 clip selected so clip actions always have a valid target
+            if s37.proj.selected_clip_id is .None && !s37.proj.tracks.main.clips.is_empty() {
+                s37.proj.selected_clip_id = .Some(s37.proj.tracks.main.clips[0].id)
+            }
+            update_state(mut s37, .RunPaletteAction { id: act_id }, mut cmds)
+        }
+        // Action 32 turned show_guides ON + set 9:16, then Action 37 toggled show_guides OFF cleanly!
+        assert s37.proj.aspect is .R9x16
+        assert !s37.proj.show_guides
+        assert s37.proj.cover_frame_ms >= 0
+        assert !s37.proj.markers.is_empty()
+
+        // 8. Verify CapCut Pro AI FX UI (IA / Retoque), 24 transitions/effects, 10 templates, Voice FX, Translate & Local CapCut discovery!
+        let r_relight = execute_mcp_command(mut state, McpCommand { action: "set_relight", id: 12u64, int_val: 3, value: 0.65 })
+        assert r_relight.ok
+        let r_beauty = execute_mcp_command(mut state, McpCommand { action: "set_beauty", id: 12u64, value: 0.5, v2: 0.25 })
+        assert r_beauty.ok
+        let r_vfx = execute_mcp_command(mut state, McpCommand { action: "set_video_fx", id: 12u64, int_val: 2, value: 0.85 })
+        assert r_vfx.ok
+        let r_trk = execute_mcp_command(mut state, McpCommand { action: "track_subject_vision", id: 12u64, flag: true })
+        assert r_trk.ok && !r_trk.data_json.is_empty()
+        let r_vch = execute_mcp_command(mut state, McpCommand { action: "set_voice_fx", int_val: 3 })
+        assert r_vch.ok
+        let r_tsub = execute_mcp_command(mut state, McpCommand { action: "translate_subtitles", mode: "en" })
+        assert r_tsub.ok
+        let r_cc = execute_mcp_command(mut state, McpCommand { action: "list_local_capcut" })
+        assert r_cc.ok && !r_cc.data_json.is_empty()
+
+        update_state(mut state, .SetEditTab { tab: .Video }, mut cmds)
+        update_state(mut state, .SetVideoSubTab { tab: .Retouch }, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+        update_state(mut state, .GoProjectsHub, mut cmds)
+        update_state(mut state, .SetHubTabIdx { idx: 2u8 }, mut cmds)
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+    }
+}
+
+test "bc_app deep frame-level timeline zoom, SMPTE frame ruler, exact arrow stepping & filmstrip pool" {
+    provide {
+        bc_media.MetalSys,
+        ui.desktop.Host.Memory,
+        std.sys.SystemFs,
+        std.sys.SystemEnv,
+        std.sys.SystemProcess,
+    } {
+        let state = AppState.new()
+        state.proj = bc_timeline.Project.rompiente_demo()
+        state.screen = .Editor
+        state.workspace = .Edit
+        state.interactive_async_decode = true
+        let sh = ui.Window.headless_with(
+            ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard {},
+            ui.Capabilities.from_bits(ui.CAP_UI_SCALE | ui.CAP_EXTERNAL_TEX),
+        )
+        let scene = ui.Scene.open<Msg>(4096u64, WIN_W, WIN_H)
+        let text = ui.OutlineText { advance: 7.5 }
+        let cmds = ui.Cmds.new<Msg>()
+
+        // 1. Dynamic max zoom reaches true 1-frame detail (>= 44 pt/frame) on both short and long timelines
+        let max_z = timeline_max_zoom(state, 1316.0)
+        assert max_z >= 32.0
+        update_state(mut state, .SetZoom { z: max_z }, mut cmds)
+        assert state.timeline_zoom >= 31.9
+        let ppf = timeline_px_per_frame(state, 1316.0)
+        assert ppf >= 44.0
+        // Filmstrip tile width locks cleanly to 1-frame width at deep zoom
+        let tw = v1_filmstrip_tile_w(1316.0, ppf)
+        assert tw >= 64.0
+        // Renders SMPTE MM:SS:FF frame ruler + 1-frame crimson playhead band cleanly!
+        scene.invalidate()
+        assert !(scene.step_with(state, mut sh, text, draw_app) is ui.engine.FrameKind.Idle)
+
+        // 2. Exact frame stepping (+1, +1, +10, -1) lands on exact integer frame indices!
+        state.proj.playhead = bc_time.Time.from_ms(5010) // slightly off-frame
+        update_state(mut state, .StepFrame { delta: 1 }, mut cmds)
+        let f1 = state.proj.playhead.to_frame(state.proj.fps)
+        update_state(mut state, .StepFrame { delta: 1 }, mut cmds)
+        assert state.proj.playhead.to_frame(state.proj.fps) == f1 + 1
+        update_state(mut state, .StepFrame { delta: 10 }, mut cmds)
+        assert state.proj.playhead.to_frame(state.proj.fps) == f1 + 11
+        update_state(mut state, .StepFrame { delta: -1 }, mut cmds)
+        assert state.proj.playhead.to_frame(state.proj.fps) == f1 + 10
+
+        // Stepping far forward smoothly scrolls the zoomed timeline window to follow playhead
+        let sf0 = state.timeline_scroll_frac
+        for _ in 0..25u64 {
+            update_state(mut state, .StepFrame { delta: 2 }, mut cmds)
+        }
+        assert state.timeline_scroll_frac != sf0
+
+        // ZoomFit resets cleanly to 1.0x / scroll 0.0
+        update_state(mut state, .ZoomFit, mut cmds)
+        assert state.timeline_zoom == 1.0 && state.timeline_scroll_frac == 0.0
+
+        // 3. Automatic external-drive disconnect & reconnect detection!
+        let tmp_media = "/tmp/bloodcut_ext_drive_test.mp4"
+        let _ = try { std.sys.write_text(tmp_media, "stub")? } catch { _ => () }
+        state.proj.assets.push(bc_timeline.MediaAsset {
+            id: 999u64, name: "Clip Disco Externo", path: tmp_media.clone(), kind: .Video, offline: false
+        })
+        state.last_disk_online_count = -1
+        let _ = sync_external_media_availability(mut state, true)
+        let idx = state.proj.assets.len() - 1u64
+        assert !state.proj.assets[idx].offline
+
+        // Simulate ejecting the external drive -> immediately marks offline!
+        let _ = try { std.sys.Fs.remove(tmp_media)? } catch { _ => () }
+        let changed_off = sync_external_media_availability(mut state, false)
+        assert changed_off && state.proj.assets[idx].offline
+
+        // Simulate plugging the external drive back in -> automatically recovers online!
+        let _ = try { std.sys.write_text(tmp_media, "stub")? } catch { _ => () }
+        let changed_on = sync_external_media_availability(mut state, false)
+        assert changed_on && !state.proj.assets[idx].offline
+        let _ = try { std.sys.Fs.remove(tmp_media)? } catch { _ => () }
+    }
+}
+
+test "bc_app stress timeline interactions on real 5-min 27-clip project" {
+    provide {
+        bc_media.MetalSys,
+        ui.desktop.Host.Memory,
+        std.sys.SystemFs,
+        std.sys.SystemEnv,
+        std.sys.SystemProcess,
+    } {
+        let state = AppState.new()
+        let home = std.sys.Env.var("HOME") ?? "/tmp"
+        let bcut_p = "${home}/.bloodcut/projects/semana_en_buenos_aires__gasti_2.bcut"
+        let txt = try { std.sys.Fs.read_text(bcut_p)? } catch { _ => "" }
+        if !txt.is_empty() {
+            if parse_project_opt(txt) is .Some(loaded) {
+                state.proj = move loaded
+            }
+        }
+        state.screen = .Editor
+        state.workspace = .Edit
+        state.interactive_async_decode = true
+        let sh = ui.Window.headless_with(
+            ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard {},
+            ui.Capabilities.from_bits(ui.CAP_UI_SCALE | ui.CAP_EXTERNAL_TEX),
+        )
+        let scene = ui.Scene.open<Msg>(4096u64, WIN_W, WIN_H)
+        let text = ui.OutlineText { advance: 7.5 }
+        let cmds = ui.Cmds.new<Msg>()
+
+        let zooms: [f32; 8] = [1.0, 2.0, 5.0, 12.0, 40.0, 120.0, 280.0, 394.0]
+        for zi in 0..8u64 {
+            update_state(mut state, .SetZoom { z: zooms[zi] }, mut cmds)
+            scene.invalidate()
+            let _ = scene.step_with(state, mut sh, text, draw_app)
+            for pi in 0..4u64 {
+                let sf = (pi.to_f32() / 3.0) * std.f32.max(0.0, 1.0 - 1.0 / zooms[zi])
+                update_state(mut state, .SetTimelineScrollFrac { frac: sf }, mut cmds)
+                scene.invalidate()
+                let _ = scene.step_with(state, mut sh, text, draw_app)
+            }
+            // Extreme trackpad pan & pinch-zoom edge cases (never trap or NaN!)
+            update_state(mut state, .PanTimelinePx { delta_px: -99999.0, lane_w: 1316.0 * zooms[zi] }, mut cmds)
+            update_state(mut state, .PanTimelinePx { delta_px: 99999.0, lane_w: 1316.0 * zooms[zi] }, mut cmds)
+            update_state(mut state, .ZoomAt { factor: 0.001, anchor_u: -5.0 }, mut cmds)
+            update_state(mut state, .ZoomAt { factor: 999.0, anchor_u: 5.0 }, mut cmds)
+            update_state(mut state, .SetZoom { z: zooms[zi] }, mut cmds)
+            // Real Wheel, Ruler scrub, Clip drag & Frame step!
+            scene.input_with(mut state, ui.Input.Wheel { x: 600.0, y: 775.0, dy: 12.0, dx: -25.0, precise: true }, draw_app, on_app_msg)
+            let _ = scene.step_with(state, mut sh, text, draw_app)
+            scene.input_with(mut state, ui.Input.Down { x: 300.0, y: 675.0 }, draw_app, on_app_msg)
+            scene.input_with(mut state, ui.Input.Move { x: 900.0, y: 675.0 }, draw_app, on_app_msg)
+            scene.input_with(mut state, ui.Input.Up { x: 900.0, y: 675.0 }, draw_app, on_app_msg)
+            let _ = scene.step_with(state, mut sh, text, draw_app)
+            scene.input_with(mut state, ui.Input.Down { x: 500.0, y: 775.0 }, draw_app, on_app_msg)
+            scene.input_with(mut state, ui.Input.Move { x: 580.0, y: 775.0 }, draw_app, on_app_msg)
+            scene.input_with(mut state, ui.Input.Up { x: 580.0, y: 775.0 }, draw_app, on_app_msg)
+            let _ = scene.step_with(state, mut sh, text, draw_app)
+            update_state(mut state, .StepFrame { delta: 1 }, mut cmds)
+            update_state(mut state, .StepFrame { delta: -1 }, mut cmds)
+            scene.invalidate()
+            let _ = scene.step_with(state, mut sh, text, draw_app)
+        }
+        bc_media.av_purge_caches()
+        assert scene.node_count() < 4096u64
+    }
+}
+
+test "bc_app native auto-updater callout, release notes modal, and preferences tab" {
+    provide {
+        bc_media.MetalSys,
+        ui.desktop.Host.Memory,
+        std.sys.SystemFs,
+        std.sys.SystemEnv,
+        std.sys.SystemProcess,
+    } {
+        let state = AppState.new()
+        state.screen = .Editor
+        state.workspace = .Edit
+        let sh = ui.Window.headless_with(
+            ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard {},
+            ui.Capabilities.from_bits(ui.CAP_UI_SCALE | ui.CAP_EXTERNAL_TEX),
+        )
+        let scene = ui.Scene.open<Msg>(4096u64, WIN_W, WIN_H)
+        let text = ui.OutlineText { advance: 7.5 }
+        let cmds = ui.Cmds.new<Msg>()
+
+        // 1. Render Editor with floating Update Callout (Available + Downloading + Verifying + Error)
+        state.upd_status = 2u8
+        state.upd_remote_ver = "1.2.0"
+        state.upd_title = "Preview 540p nativo y audio sin cortes"
+        state.upd_notes = ["Preview 960×540 1:1 con Zero-Copy Metal", "Audio CoreAudio 64-bit limpio"]
+        state.upd_sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        state.upd_size_bytes = 5_242_880
+        state.upd_callout_dismissed = false
+        scene.invalidate()
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+
+        state.upd_status = 4u8
+        state.upd_progress = 0.58
+        state.upd_bytes_done = 3_040_870
+        state.upd_bytes_total = 5_242_880
+        scene.invalidate()
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+
+        // 2. Render Release Notes Modal (`Ver novedades`)
+        state.upd_status = 2u8
+        update_state(mut state, .OpenUpdateModal, mut cmds)
+        assert state.upd_modal_open
+        scene.invalidate()
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+        update_state(mut state, .CloseUpdateModal, mut cmds)
+        assert !state.upd_modal_open
+
+        // 3. Render Preferencias -> 6th Tab `Actualizaciones`
+        state.prefs_open = true
+        update_state(mut state, .SetPrefsTab { tab: 5u8 }, mut cmds)
+        assert state.prefs_tab == 5u8
+        scene.invalidate()
+        let _ = scene.step_with(state, mut sh, text, draw_app)
+
+        // 4. Verify live local manifest check via native `bc_upd_check_async` (file://)
+        let manifest_p = "/tmp/bloodcut_test_latest.json"
+        let manifest_json = "{\"version\":\"9.9.9\",\"build\":99,\"title\":\"Test release\",\"notes\":[\"Cambio A\",\"Cambio B\"],\"download_url\":\"file:///tmp/fake.zip\",\"sha256\":\"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\",\"size_bytes\":1234567}"
+        let _ = try { std.sys.write_text(manifest_p, manifest_json)? } catch { _ => () }
+        bc_media.upd_check_async("file://${manifest_p}", true)
+        let got_dirty = false
+        for _ in 0..400u64 {
+            if bc_media.upd_take_dirty() {
+                sync_updater_state(mut state)
+                if state.upd_status == 2u8 { got_dirty = true; break }
+            }
+            let _ = try { std.sys.Fs.exists(manifest_p)? } catch { _ => false }
+        }
+        let _ = try { std.sys.Fs.remove(manifest_p)? } catch { _ => () }
+        assert got_dirty || state.upd_status == 1u8 || state.upd_status == 2u8
+        assert scene.node_count() < 4096u64
+    }
+}

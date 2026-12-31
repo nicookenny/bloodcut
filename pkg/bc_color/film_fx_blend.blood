@@ -1,0 +1,288 @@
+/// DaVinci Film Look Creator (Print Film Emulation, Halation, Bloom, Procedural Film Grain,
+/// Vignette, Split Tone, Bleach Bypass, BT.601 Y-Only Directional Sharpen, Midtone Detail)
+/// and all 16 Blend Modes (CapCut MixMode + DaVinci Resolve Layer Mixer).
+namespace bc_color
+
+/// Built-in Print Film Emulation stocks (reverse-engineered from Resolve Kodak 2383 & Fuji 3513DI).
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum FilmStock {
+    None
+    Kodak2383D65
+    Kodak2383D55
+    Fuji3513D65
+    BleachCinema
+}
+
+pub fn FilmStock.label(s: FilmStock) -> str {
+    match s {
+        .None => "Ninguno"
+        .Kodak2383D65 => "Kodak 2383 D65"
+        .Kodak2383D55 => "Kodak 2383 D55"
+        .Fuji3513D65 => "Fujifilm 3513DI"
+        .BleachCinema => "Bleach Bypass"
+    }
+}
+
+/// Complete Film Look Creator + Optical Finishing parameters.
+@derive(Copy, Eq, Show, std.Json)
+pub struct FilmLookGrade {
+    pub stock: FilmStock = .None
+    pub stock_blend: f32 = 1.0          // [0, 1]
+    // Point-color creative film controls (3D LUT bakeable!)
+    pub bleach_bypass: f32 = 0.0        // [0, 1]
+    pub split_shadow_hue: f32 = 210.0   // degrees (default teal shadows)
+    pub split_shadow_amt: f32 = 0.0     // [0, 1]
+    pub split_high_hue: f32 = 38.0      // degrees (default amber highlights)
+    pub split_high_amt: f32 = 0.0       // [0, 1]
+    pub split_pivot: f32 = 0.5          // [0.1, 0.9]
+    // Spatial / optical finishing controls (executed on full frame)
+    pub halation: f32 = 0.0             // [0, 1] red-orange highlight edge scatter
+    pub halation_threshold: f32 = 0.72  // [0.3, 0.98]
+    pub bloom: f32 = 0.0                // [0, 1] optical highlight glow
+    pub bloom_threshold: f32 = 0.75     // [0.3, 0.98]
+    pub grain: f32 = 0.0                // [0, 1] procedural film grain
+    pub grain_seed: u32 = 1u32
+    pub vignette: f32 = 0.0             // [-1, +1] (+ darkens edges, - brightens)
+    pub vignette_softness: f32 = 0.65   // [0.1, 1.0]
+    pub sharpen: f32 = 0.0              // [0, 1] BT.601 Y-only directional unsharp
+    pub midtone_detail: f32 = 0.0       // [-1, +1] DaVinci local micro-contrast / clarity
+}
+
+pub fn FilmLookGrade.neutral() -> FilmLookGrade { FilmLookGrade {} }
+
+pub fn FilmLookGrade.has_point_ops(f: FilmLookGrade) -> bool {
+    !(f.stock is .None)
+        || f.bleach_bypass > 1e-4
+        || f.split_shadow_amt > 1e-4
+        || f.split_high_amt > 1e-4
+}
+
+pub fn FilmLookGrade.has_spatial_ops(f: FilmLookGrade) -> bool {
+    f.halation > 1e-4
+        || f.bloom > 1e-4
+        || f.grain > 1e-4
+        || f.vignette.abs() > 1e-4
+        || f.sharpen > 1e-4
+        || f.midtone_detail.abs() > 1e-4
+}
+
+@inline
+priv fn film_scurve(x: f32, pivot: f32, contrast: f32) -> f32 {
+    if x <= pivot { pivot * std.f32.pow(std.f32.max(x / pivot, 0.0), contrast) }
+    else { 1.0 - (1.0 - pivot) * std.f32.pow(std.f32.max((1.0 - x) / (1.0 - pivot), 0.0), contrast) }
+}
+
+/// Evaluates the point-color portion of Film Look Creator (cleanly bakeable into a 33³ `.cube` LUT!).
+pub fn FilmLookGrade.apply_point(f: FilmLookGrade, c_in: Vec3) -> Vec3 {
+    if !f.has_point_ops() { return c_in }
+    let c = c_in.clamp01()
+
+    if !(f.stock is .None) && f.stock_blend > 1e-4 {
+        let y = luma_709(c)
+        let stocked = match f.stock {
+            .None => c
+            .Kodak2383D65 => {
+                let sr = film_scurve(c.r, 0.46, 1.16)
+                let sg = film_scurve(c.g, 0.46, 1.16)
+                let sb = film_scurve(c.b, 0.46, 1.16)
+                let sh_w = (1.0 - y) * (1.0 - y)
+                let hi_w = y * y
+                Vec3.new(
+                    0.0266 + sr * 0.945 - sh_w * 0.018 + hi_w * 0.026,
+                    0.0279 + sg * 0.948 + sh_w * 0.004 + hi_w * 0.006,
+                    0.0331 + sb * 0.918 + sh_w * 0.026 - hi_w * 0.028,
+                )
+            }
+            .Kodak2383D55 => {
+                let sr = film_scurve(c.r, 0.45, 1.18)
+                let sg = film_scurve(c.g, 0.45, 1.18)
+                let sb = film_scurve(c.b, 0.45, 1.18)
+                Vec3.new(
+                    0.0270 + sr * 0.962 + y * 0.030,
+                    0.0275 + sg * 0.942 + y * 0.006,
+                    0.0310 + sb * 0.885 - y * 0.038,
+                )
+            }
+            .Fuji3513D65 => {
+                let sr = film_scurve(c.r, 0.44, 1.12)
+                let sg = film_scurve(c.g, 0.44, 1.12)
+                let sb = film_scurve(c.b, 0.44, 1.12)
+                let sh_w = (1.0 - y) * (1.0 - y)
+                Vec3.new(
+                    0.0286 + sr * 0.922 - sh_w * 0.014,
+                    0.0230 + sg * 0.958 + (1.0 - (2.0 * y - 1.0).abs()) * 0.014,
+                    0.0309 + sb * 0.946 + sh_w * 0.020,
+                )
+            }
+            .BleachCinema => {
+                let lum = Vec3.splat(y)
+                let over = blend_rgb(lum, c, .Overlay)
+                Vec3.lerp(over, lum, 0.35)
+            }
+        }
+        c = Vec3.lerp(c, stocked.clamp01(), std.f32.clamp(f.stock_blend, 0.0, 1.0))
+    }
+
+    // 2. Bleach Bypass (silver retention overlay blend)
+    if f.bleach_bypass > 1e-4 {
+        let y = Vec3.splat(luma_709(c))
+        let bb = blend_rgb(y, c, .Overlay)
+        c = Vec3.lerp(c, Vec3.lerp(bb, y, 0.30), std.f32.clamp(f.bleach_bypass, 0.0, 1.0))
+    }
+
+    // 3. Split Tone (complementary shadow/highlight tinting protecting deep blacks & pure whites)
+    if f.split_shadow_amt > 1e-4 || f.split_high_amt > 1e-4 {
+        let y = luma_709(c)
+        let pv = std.f32.clamp(f.split_pivot, 0.1, 0.9)
+        if f.split_shadow_amt > 1e-4 {
+            let w = std.f32.clamp((pv - y) / pv, 0.0, 1.0) * std.f32.min(y * 6.0, 1.0)
+            let tint_c = hsl_to_rgb(f.split_shadow_hue / 360.0, 0.65, 0.5)
+            let tinted = blend_rgb(tint_c, c, .SoftLight)
+            c = Vec3.lerp(c, tinted, w * std.f32.clamp(f.split_shadow_amt, 0.0, 1.0) * 0.55)
+        }
+        if f.split_high_amt > 1e-4 {
+            let w = std.f32.clamp((y - pv) / (1.0 - pv), 0.0, 1.0) * std.f32.min((1.0 - y) * 6.0, 1.0)
+            let tint_c = hsl_to_rgb(f.split_high_hue / 360.0, 0.65, 0.5)
+            let tinted = blend_rgb(tint_c, c, .SoftLight)
+            c = Vec3.lerp(c, tinted, w * std.f32.clamp(f.split_high_amt, 0.0, 1.0) * 0.55)
+        }
+    }
+    c
+}
+
+/// Deterministic fast integer hash for procedural film grain (CPU/GPU bit-identical, zero sin() drift!).
+@inline(always) @overflow(wrap)
+pub fn grain_hash(x: u32, y: u32, seed: u32) -> f32 {
+    let h = x * 374761393u32 + y * 668265263u32 + seed * 1442695041u32
+    h = (h ^ (h >> 13u32)) * 1274126177u32
+    h = h ^ (h >> 16u32)
+    (h & 0x00ff_ffffu32).to_f32() / 16777215.0 - 0.5
+}
+
+/// Radial vignette factor at normalized `(u, v)` (CapCut vignetting_v1 smoothstep radial curve).
+@inline(always)
+pub fn vignette_apply(c: Vec3, u: f32, v: f32, amount: f32, softness: f32) -> Vec3 {
+    if amount.abs() < 1e-4 { return c }
+    let dx = 2.0 * u - 1.0
+    let dy = 2.0 * v - 1.0
+    let r = std.f32.sqrt(dx * dx + dy * dy) / 1.41421356
+    let inner = std.f32.clamp(1.0 - softness, 0.05, 0.85)
+    let t = std.f32.clamp((r - inner) / std.f32.max(1.0 - inner, 0.05), 0.0, 1.0)
+    let mask = t * t * (3.0 - 2.0 * t)
+    let k = mask * amount.abs()
+    if amount > 0.0 {
+        c.scale(1.0 - k * 0.85)
+    } else {
+        Vec3.lerp(c, Vec3.splat(1.0), k * 0.65)
+    }
+}
+
+// ============================================================================
+// All 16 Blend Modes (CapCut MixMode + DaVinci Resolve Layer Mixer)
+// ============================================================================
+
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum BlendMode {
+    Normal
+    Multiply
+    Screen
+    Overlay
+    SoftLight
+    HardLight
+    Darken
+    Lighten
+    ColorDodge
+    ColorBurn
+    LinearBurn
+    Add
+    Difference
+    Exclusion
+    Hue
+    Luminosity
+}
+
+pub fn BlendMode.label(m: BlendMode) -> str {
+    match m {
+        .Normal => "Normal"
+        .Multiply => "Multiplicar"
+        .Screen => "Trama"
+        .Overlay => "Superponer"
+        .SoftLight => "Luz suave"
+        .HardLight => "Luz fuerte"
+        .Darken => "Oscurecer"
+        .Lighten => "Aclarar"
+        .ColorDodge => "Sobreexponer"
+        .ColorBurn => "Subexponer"
+        .LinearBurn => "Quemado lineal"
+        .Add => "Sumar"
+        .Difference => "Diferencia"
+        .Exclusion => "Exclusión"
+        .Hue => "Tono"
+        .Luminosity => "Luminosidad"
+    }
+}
+
+@inline
+priv fn blend_ch(f: f32, b: f32, mode: BlendMode) -> f32 {
+    match mode {
+        .Normal => f
+        .Multiply => f * b
+        .Screen => f + b - f * b
+        .Overlay => if b < 0.5 { 2.0 * b * f } else { 1.0 - 2.0 * (1.0 - b) * (1.0 - f) }
+        .HardLight => if f < 0.5 { 2.0 * f * b } else { 1.0 - 2.0 * (1.0 - f) * (1.0 - b) }
+        // Exact CapCut MixMode W3C-sqrt Soft Light
+        .SoftLight => {
+            if f < 0.5 {
+                2.0 * b * f + b * b * (1.0 - 2.0 * f)
+            } else {
+                std.f32.sqrt(std.f32.max(b, 0.0)) * (2.0 * f - 1.0) + 2.0 * b * (1.0 - f)
+            }
+        }
+        .Darken => std.f32.min(f, b)
+        .Lighten => std.f32.max(f, b)
+        .ColorDodge => if f >= 0.9999 { 1.0 } else { std.f32.min(b / (1.0 - f), 1.0) }
+        .ColorBurn => if f <= 1e-4 { 0.0 } else { std.f32.max(1.0 - (1.0 - b) / f, 0.0) }
+        .LinearBurn => std.f32.max(f + b - 1.0, 0.0)
+        .Add => std.f32.min(f + b, 1.0)
+        .Difference => (b - f).abs()
+        .Exclusion => b + f - 2.0 * b * f
+        .Hue => f
+        .Luminosity => f
+    }
+}
+
+/// Evaluates RGB blend `B(fg, bg)` across all 16 modes.
+pub fn blend_rgb(fg: Vec3, bg: Vec3, mode: BlendMode) -> Vec3 {
+    match mode {
+        .Hue => {
+            let (fh, _, _) = rgb_to_hsl(fg.clamp01())
+            let (_, bs, bl) = rgb_to_hsl(bg.clamp01())
+            hsl_to_rgb(fh, bs, bl)
+        }
+        .Luminosity => {
+            let fy = luma_709(fg)
+            let by = luma_709(bg)
+            let dy = fy - by
+            Vec3.new(bg.r + dy, bg.g + dy, bg.b + dy).clamp01()
+        }
+        _ => Vec3.new(blend_ch(fg.r, bg.r, mode), blend_ch(fg.g, bg.g, mode), blend_ch(fg.b, bg.b, mode))
+    }
+}
+
+/// Straight-alpha Porter-Duff Over with arbitrary blend mode (CapCut MixMode alpha normalization).
+pub fn composite_straight(fg: Vec3, fg_a: f32, bg: Vec3, bg_a: f32, opacity: f32, mode: BlendMode) -> (Vec3, f32) {
+    let af = std.f32.clamp(fg_a * opacity, 0.0, 1.0)
+    let ab = std.f32.clamp(bg_a, 0.0, 1.0)
+    let ao = af + ab - af * ab
+    if ao <= 1e-6 { return (Vec3.splat(0.0), 0.0) }
+    let blended = blend_rgb(fg, bg, mode)
+    let w_fg = af * (1.0 - ab)
+    let w_bg = ab * (1.0 - af)
+    let w_bl = af * ab
+    let out = Vec3.new(
+        (fg.r * w_fg + bg.r * w_bg + blended.r * w_bl) / ao,
+        (fg.g * w_fg + bg.g * w_bg + blended.g * w_bl) / ao,
+        (fg.b * w_fg + bg.b * w_bg + blended.b * w_bl) / ao,
+    )
+    (out, ao)
+}

@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BloodCut — Manual de Marca y Sistema</title>
+  <link rel="stylesheet" href="kit/tokens/tokens.css" />
+  <link rel="stylesheet" href="kit/componentes/bloodcut.css" />
+  <style>
+    @font-face { font-family: "Anton"; src: url("kit/fonts/Anton-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+    @font-face { font-family: "Inter"; src: url("kit/fonts/Inter-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+    @font-face { font-family: "JetBrains Mono"; src: url("kit/fonts/JetBrainsMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--ground);
+      color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 8px 8px 64px;
+      display: grid;
+      gap: 8px;
+    }
+
+    /* Top Bar — strictly follows BloodCut Brand Book: symbol left, TextTabs center, single crimson CTA right */
+    .topbar {
+      height: 48px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand-left { display: flex; align-items: center; gap: 10px; min-width: 240px; }
+    .brand-left img { height: 22px; width: auto; display: block; }
+    .brand-left .dark-only { display: block; }
+    .brand-left .light-only { display: none; }
+    html[data-theme="light"] .brand-left .dark-only { display: none; }
+    html[data-theme="light"] .brand-left .light-only { display: block; }
+
+    .nav-tabs { display: flex; gap: 24px; align-items: center; }
+    .nav-tabs a {
+      color: var(--ink-3);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 600;
+      transition: color 120ms ease;
+    }
+    .nav-tabs a:hover, .nav-tabs a.active { color: var(--ink); }
+
+    .top-actions { display: flex; align-items: center; gap: 8px; min-width: 240px; justify-content: flex-end; }
+    .btn {
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 6px;
+      border: 0;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .btn-quiet { background: transparent; color: var(--ink-2); }
+    .btn-quiet:hover { background: var(--raised); color: var(--ink); }
+    .btn-sec { background: var(--raised); color: var(--ink); }
+    .btn-sec:hover { background: var(--well); }
+    .btn-primary { background: var(--crimson); color: var(--on-crimson); font-weight: 600; }
+    .btn-primary:hover { background: var(--crimson-hover); }
+
+    /* Panels separated ONLY by 8px ground air — zero borders, zero drop shadows */
+    .panel {
+      background: var(--surface);
+      border-radius: 10px;
+      padding: 24px;
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+
+    h1 {
+      margin: 0 0 12px;
+      font-family: "Anton", sans-serif;
+      font-size: clamp(44px, 6vw, 72px);
+      line-height: 0.96;
+      letter-spacing: 0.01em;
+      font-weight: 400;
+      text-transform: uppercase;
+    }
+    h2 { margin: 0 0 14px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
+    h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+    p { margin: 0 0 12px; color: var(--ink-2); max-width: 62ch; }
+    p:last-child { margin-bottom: 0; }
+
+    .mono { font-family: "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+    .figure { font-family: "Inter", sans-serif; font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+
+    .shot-frame {
+      background: var(--scope-ground, #0a0a0b);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .shot-frame img { width: 100%; height: auto; display: block; }
+
+    .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 10px; }
+    .swatch { display: grid; gap: 6px; }
+    .swatch-chip { height: 52px; border-radius: 6px; }
+    .swatch-name { font-size: 13px; font-weight: 500; color: var(--ink); }
+    .swatch-hex { font-size: 12px; color: var(--ink-3); }
+
+    .logo-stage {
+      height: 132px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .logo-stage img { max-height: 54px; width: auto; }
+
+    .icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+    .icon-cell {
+      background: var(--raised);
+      border-radius: 8px;
+      padding: 14px 10px;
+      display: grid;
+      justify-items: center;
+      gap: 8px;
+      color: var(--ink);
+    }
+    .icon-cell img { width: 22px; height: 22px; filter: invert(0); }
+    html[data-theme="dark"] .icon-cell img { filter: invert(1); }
+    .icon-cell span { font-size: 11px; color: var(--ink-2); text-align: center; }
+
+    .rule-list { display: grid; gap: 10px; }
+    .rule-row {
+      background: var(--raised);
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+
+    .wheel-demo {
+      width: 148px;
+      height: 148px;
+      border-radius: 50%;
+      position: relative;
+      background:
+        radial-gradient(circle, var(--wheel-disc, #1f1f22) 0 46%, transparent 94%),
+        conic-gradient(from 90deg, #ff5d5d, #ff5dc8, #6b7dff, #4fd9e8, #58d67d, #e8d256, #ff5d5d);
+      padding: 5px;
+      cursor: crosshair;
+    }
+    .wheel-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle, var(--wheel-disc, #1f1f22) 0 38%, rgba(31,31,34,0.66) 100%);
+      position: relative;
+    }
+    html[data-theme="light"] .wheel-inner {
+      background:
+        radial-gradient(circle, #f1eee7 0 38%, rgba(241,238,231,0.66) 100%);
+    }
+    .wheel-puck {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid var(--ink);
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    .node-chain { display: flex; flex-wrap: wrap; align-items: center; }
+    .node-pill {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 6px;
+      background: var(--raised);
+      color: var(--ink-2);
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      border: 0;
+    }
+    .node-pill.active { background: var(--well); color: var(--ink); }
+    .node-conn { width: 22px; height: 2px; background: var(--well); }
+
+    @media (max-width: 960px) {
+      .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+      .nav-tabs { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand-left">
+        <img class="dark-only" src="kit/logos/svg/bloodcut-simbolo-chico-tinta-clara.svg" alt="BloodCut" />
+        <img class="light-only" src="kit/logos/svg/bloodcut-simbolo-chico-tinta-oscura.svg" alt="BloodCut" />
+        <span style="font-weight: 600; font-size: 14px;">BloodCut</span>
+      </div>
+      <nav class="nav-tabs" aria-label="Secciones">
+        <a href="#app" class="active">Aplicación</a>
+        <a href="#marca">Marca</a>
+        <a href="#color">Color</a>
+        <a href="#componentes">Componentes</a>
+        <a href="#voz">Voz</a>
+      </nav>
+      <div class="top-actions">
+        <button id="themeToggle" class="btn btn-quiet" type="button">Claro</button>
+        <a href="#app" class="btn btn-primary">Exportar</a>
+      </div>
+    </header>
+
+    <!-- Hero: the real native Metal application opens the page -->
+    <section id="app" class="panel">
+      <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 18px;">
+        <div>
+          <h1>La imagen manda.</h1>
+          <p>Editor de video, color grading 32-bit float y mezcla de audio nativo para macOS, escrito en Blood Lang sobre Apple Metal y construido según el manual oficial de BloodCut.</p>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button class="btn btn-sec" type="button" data-shot="screenshots/edit_obsidian.png">Edición</button>
+          <button class="btn btn-sec" type="button" data-shot="screenshots/color_obsidian.png">Color</button>
+          <button class="btn btn-sec" type="button" data-shot="screenshots/audio_obsidian.png">Audio</button>
+          <button class="btn btn-sec" type="button" data-shot="screenshots/export_obsidian.png">Exportar</button>
+          <button class="btn btn-sec" type="button" data-shot="screenshots/edit_light.png">Drafting Stock</button>
+        </div>
+      </div>
+      <div class="shot-frame">
+        <img id="heroShot" src="screenshots/edit_obsidian.png" alt="BloodCut ejecutándose en macOS sobre Apple Metal" />
+      </div>
+    </section>
+
+    <!-- Las 4 leyes del sistema -->
+    <section id="marca" class="grid-2">
+      <div class="panel">
+        <h2>Símbolo y marca</h2>
+        <p>Cuatro escuadras de encuadre alrededor de un punto rojo. Adentro de la aplicación se usa solo el símbolo; la palabra completa queda para la tapa, el manual y los materiales externos.</p>
+        <div class="grid-2" style="margin-top: 16px;">
+          <div class="logo-stage" style="background: #0a0a0a;">
+            <img src="kit/logos/svg/bloodcut-horizontal-tinta-clara.svg" alt="BloodCut versión oscura" />
+          </div>
+          <div class="logo-stage" style="background: #fbfaf7;">
+            <img src="kit/logos/svg/bloodcut-horizontal-tinta-oscura.svg" alt="BloodCut versión clara" />
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Cuatro rojos en toda la pantalla</h2>
+        <p>El carmesí marca acción y foco, nunca texto. Su contraste sobre superficie oscura es 3,8:1 y no alcanza para lectura. Cada vez que aparece en la interfaz cumple uno de estos cuatro roles.</p>
+        <div class="rule-list" style="margin-top: 14px;">
+          <div class="rule-row">
+            <span>El punto del símbolo arriba a la izquierda</span>
+            <span class="dot" style="background: var(--crimson);"></span>
+          </div>
+          <div class="rule-row">
+            <span>El único botón primario de la barra: Exportar</span>
+            <span class="dot" style="background: var(--crimson);"></span>
+          </div>
+          <div class="rule-row">
+            <span>El borde y las manijas del clip o preset elegido</span>
+            <span class="dot" style="background: var(--crimson);"></span>
+          </div>
+          <div class="rule-row">
+            <span>El cursor de reproducción en la línea de tiempo</span>
+            <span class="dot" style="background: var(--crimson);"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Paleta oficial Obsidian & Drafting Stock -->
+    <section id="color" class="panel">
+      <h2>Color neutro para juzgar la imagen</h2>
+      <p>La interfaz se queda sin croma para no teñir la corrección de color. Los paneles se separan con 8 px de aire sobre el fondo, sin líneas divisorias ni sombras. Los scopes se muestran siempre sobre fondo #0A0A0B en los dos temas.</p>
+      <div class="swatches" style="margin-top: 16px;">
+        <div class="swatch"><div class="swatch-chip" style="background: var(--ground); outline: 1px solid var(--line);"></div><div class="swatch-name">Fondo (ground)</div><div class="swatch-hex mono">#0A0A0A / #DEDBD3</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--surface); outline: 1px solid var(--line);"></div><div class="swatch-name">Panel (surface)</div><div class="swatch-hex mono">#18181A / #FBFAF7</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--raised);"></div><div class="swatch-name">Botón (raised)</div><div class="swatch-hex mono">#242427 / #EEEBE4</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--well);"></div><div class="swatch-name">Riel (well)</div><div class="swatch-hex mono">#35353A / #D3CFC4</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--ink);"></div><div class="swatch-name">Tinta (ink)</div><div class="swatch-hex mono">#F3F1EC / #141415</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--crimson);"></div><div class="swatch-name">Carmesí</div><div class="swatch-hex mono">#E12631 / #D31B29</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--track-title);"></div><div class="swatch-name">Pista título</div><div class="swatch-hex mono">#4A3D22 / #ECDCB2</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--track-audio);"></div><div class="swatch-name">Pista audio</div><div class="swatch-hex mono">#0F3D39 / #C9E4DF</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--sand);"></div><div class="swatch-name">Línea piel 123°</div><div class="swatch-hex mono">#D1BC8C / #6D5626</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--signal);"></div><div class="swatch-name">Aviso quemados</div><div class="swatch-hex mono">#FF7A42 / #B03A00</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: var(--node-on);"></div><div class="swatch-name">Nodo activo</div><div class="swatch-hex mono">#5FD48F / #0E703D</div></div>
+        <div class="swatch"><div class="swatch-chip" style="background: #0a0a0b;"></div><div class="swatch-name">Fondo scopes</div><div class="swatch-hex mono">#0A0A0B siempre</div></div>
+      </div>
+    </section>
+
+    <!-- Tipografía + Componentes interactivos -->
+    <section id="componentes" class="grid-2">
+      <div class="panel">
+        <h2>Tipografía y números</h2>
+        <p>Tres familias con roles estrictos: Anton solo para marca y títulos dentro del video; Inter para la interfaz; JetBrains Mono con cifras tabulares para tiempo y lecturas.</p>
+        <div class="rule-list" style="margin-top: 16px;">
+          <div class="rule-row">
+            <span style="font-family: 'Anton', sans-serif; font-size: 28px; letter-spacing: 0.02em;">ROMPIENTE</span>
+            <span class="mono" style="color: var(--ink-3);">Anton 400</span>
+          </div>
+          <div class="rule-row">
+            <span class="figure">−16,3 LUFS</span>
+            <span class="mono" style="color: var(--ink-3);">Inter 600 tnum</span>
+          </div>
+          <div class="rule-row">
+            <span class="mono" style="font-size: 16px;">00:05:04   +0,12 EV   118 %</span>
+            <span class="mono" style="color: var(--ink-3);">JetBrains Mono</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Rueda de color y cadena de nodos</h2>
+        <p>Borde cromático de 5 px y centro neutro (#1F1F22 en oscuro, #F1EEE7 en claro) con un 34 % de tinte radial en el borde para que la rueda no tiña la vista.</p>
+        <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin-top: 16px;">
+          <div class="wheel-demo" id="demoWheel" title="Arrastrá para mover el punto">
+            <div class="wheel-inner">
+              <div class="wheel-puck" id="demoPuck"></div>
+            </div>
+          </div>
+          <div style="display: grid; gap: 12px; flex: 1; min-width: 240px;">
+            <div class="node-chain" id="nodeChain">
+              <button class="node-pill" type="button"><span class="dot" style="width:7px;height:7px;background:var(--ink-3);"></span>Entrada</button>
+              <span class="node-conn"></span>
+              <button class="node-pill active" type="button"><span class="dot" style="width:7px;height:7px;background:var(--node-on);"></span>Primarias</button>
+              <span class="node-conn"></span>
+              <button class="node-pill" type="button"><span class="dot" style="width:7px;height:7px;background:var(--ink-3);"></span>Curvas</button>
+              <span class="node-conn"></span>
+              <button class="node-pill" type="button"><span class="dot" style="width:7px;height:7px;background:var(--ink-3);"></span>HSL</button>
+              <span class="node-conn"></span>
+              <button class="node-pill" type="button"><span class="dot" style="width:7px;height:7px;background:var(--node-on);"></span>Look</button>
+            </div>
+            <div class="mono" id="wheelReadout" style="font-size: 12px; color: var(--ink-2);">Gain: +0,00  +0,00</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Voz rioplatense e Iconografía -->
+    <section id="voz" class="grid-2">
+      <div class="panel">
+        <h2>Voz y formato</h2>
+        <p>BloodCut habla de vos, en español rioplatense, sin chistes ni tecnicismos sobrantes. Coma decimal, signo menos real (−), espacio antes de la unidad. Los avisos dicen qué pasó y cómo resolverlo.</p>
+        <div class="rule-list" style="margin-top: 14px;">
+          <div class="rule-row">
+            <span style="color: var(--signal); font-weight: 500;">No se pudo leer la voz porque A1 está en silencio.</span>
+            <span class="mono" style="font-size: 11px; color: var(--ink-3);">Error real</span>
+          </div>
+          <div class="rule-row">
+            <span style="color: var(--signal); font-weight: 500;">Blancos quemados en el 17,7 % del cuadro.</span>
+            <span class="mono" style="font-size: 11px; color: var(--ink-3);">Aviso QC</span>
+          </div>
+          <div class="rule-row">
+            <span>Llevar a −14 LUFS</span>
+            <span class="mono" style="font-size: 11px; color: var(--ink-3);">Verbo concreto</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Iconografía del kit</h2>
+        <p>Trazos limpios de 1,5 px diseñados a medida para los controles de edición, color y audio.</p>
+        <div class="icon-grid" style="margin-top: 14px;">
+          <div class="icon-cell"><img src="kit/iconos/cortar.svg" alt="" /><span>Cortar</span></div>
+          <div class="icon-cell"><img src="kit/iconos/iman.svg" alt="" /><span>Imán</span></div>
+          <div class="icon-cell"><img src="kit/iconos/cortina.svg" alt="" /><span>Cortina</span></div>
+          <div class="icon-cell"><img src="kit/iconos/original.svg" alt="" /><span>Original</span></div>
+          <div class="icon-cell"><img src="kit/iconos/falso-color.svg" alt="" /><span>Falso color</span></div>
+          <div class="icon-cell"><img src="kit/iconos/cuentagotas.svg" alt="" /><span>Cuentagotas</span></div>
+          <div class="icon-cell"><img src="kit/iconos/deshacer.svg" alt="" /><span>Deshacer</span></div>
+          <div class="icon-cell"><img src="kit/iconos/rehacer.svg" alt="" /><span>Rehacer</span></div>
+          <div class="icon-cell"><img src="kit/iconos/volumen.svg" alt="" /><span>Volumen</span></div>
+          <div class="icon-cell"><img src="kit/iconos/exportar.svg" alt="" /><span>Exportar</span></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const root = document.documentElement;
+    const toggle = document.getElementById("themeToggle");
+    toggle.addEventListener("click", () => {
+      const next = root.dataset.theme === "dark" ? "light" : "dark";
+      root.dataset.theme = next;
+      toggle.textContent = next === "dark" ? "Claro" : "Obsidian";
+      document.getElementById("heroShot").src = next === "dark"
+        ? "screenshots/edit_obsidian.png"
+        : "screenshots/edit_light.png";
+    });
+
+    document.querySelectorAll("[data-shot]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("heroShot").src = btn.dataset.shot;
+      });
+    });
+
+    document.querySelectorAll("#nodeChain .node-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        document.querySelectorAll("#nodeChain .node-pill").forEach((p) => p.classList.remove("active"));
+        pill.classList.add("active");
+      });
+    });
+
+    const wheel = document.getElementById("demoWheel");
+    const puck = document.getElementById("demoPuck");
+    const readout = document.getElementById("wheelReadout");
+    let dragging = false;
+    function fmt(v) {
+      const neg = v < -0.005;
+      const s = Math.abs(v).toFixed(2).replace(".", ",");
+      return (neg ? "−" : "+") + s;
+    }
+    function movePuck(e) {
+      const r = wheel.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const maxR = r.width / 2 - 14;
+      let dx = e.clientX - cx;
+      let dy = e.clientY - cy;
+      const d = Math.hypot(dx, dy);
+      if (d > maxR) { dx = dx / d * maxR; dy = dy / d * maxR; }
+      puck.style.left = (50 + (dx / (r.width - 10)) * 100) + "%";
+      puck.style.top = (50 + (dy / (r.height - 10)) * 100) + "%";
+      readout.textContent = "Gain: " + fmt(dx / maxR) + "  " + fmt(-dy / maxR);
+    }
+    wheel.addEventListener("pointerdown", (e) => { dragging = true; wheel.setPointerCapture(e.pointerId); movePuck(e); });
+    wheel.addEventListener("pointermove", (e) => { if (dragging) movePuck(e); });
+    wheel.addEventListener("pointerup", () => { dragging = false; });
+  </script>
+</body>
+</html>

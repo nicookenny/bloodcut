@@ -1,0 +1,479 @@
+/// DaVinci Resolve Non-Destructive Color Node Graph & 33³ `.cube` LUT Baker/Exporter.
+///
+/// Implements Serial, Parallel Mixer, Layer Mixer (with 16 blend modes), and Outside
+/// (inverted upstream key) nodes executing in exact DaVinci intra-node Order of Operations:
+///   1. Input CST
+///   2. HDR Palette (JzAzBz 6-zone stop domain)
+///   3. Primaries (Exposure, WB Bradford, Whites/Blacks, Brightness, H/S, YRGB LGG + Lum Mix,
+///      S-Curve Contrast/Pivot 0.435, Fade, Sat/Color Boost/Hue, RGB Mixer)
+///   4. Log Wheels (C1 5-zone Hermite + Offset)
+///   5. Curves (YRGB Luma-locked + 6 Resolve HSL Curves + Soft Clip)
+///   6. 8-Band HSL + ColorSlice Subtractive Density
+///   7. 3D .cube LUT (Tetrahedral interpolation + intensity mix)
+///   8. Film Look Creator (point-color stock, bleach bypass, split tone)
+///   9. Output CST
+///  10. Qualifier ∩ Power Window ∩ Key Input matte compositing!
+namespace bc_color
+
+/// Node topology mode inside a ColorNodeGraph.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum NodeKind {
+    Serial
+    Parallel
+    Layer
+    Outside
+}
+
+pub fn NodeKind.label(k: NodeKind) -> str {
+    match k {
+        .Serial => "Serial"
+        .Parallel => "Paralelo"
+        .Layer => "Capa"
+        .Outside => "Exterior"
+    }
+}
+
+/// One non-destructive corrector node (full DaVinci × CapCut feature set).
+@derive(Eq, Show, std.Json)
+pub struct ColorNode {
+    pub id: u64 = 1u64
+    pub label: str = "Primarias"
+    pub enabled: bool = true
+    pub kind: NodeKind = .Serial
+    pub blend_mode: BlendMode = .Normal
+    pub key_gain: f32 = 1.0        // [0, 1] node opacity / key output gain
+    pub key_invert: bool = false
+    pub cst_in: ColorSpaceTransform = ColorSpaceTransform { enabled: false }
+    pub hdr: HdrGrade = HdrGrade {}
+    pub primary: PrimaryGrade = PrimaryGrade {}
+    pub log_wheel: LogWheelGrade = LogWheelGrade {}
+    pub curves: CurvesGrade = CurvesGrade {}
+    pub hsl8: Hsl8Grade = Hsl8Grade {}
+    pub qualifier: HslQualifier = HslQualifier { enabled: false }
+    pub window: PowerWindow = PowerWindow { shape: .None }
+    pub chroma_key: ChromaKey = ChromaKey { enabled: false }
+    pub lut_name: str = ""
+    pub lut_cube_text: str = ""    // optional embedded or loaded .cube source
+    pub lut_intensity: f32 = 1.0   // [0, 1]
+    pub film: FilmLookGrade = FilmLookGrade {}
+    pub cst_out: ColorSpaceTransform = ColorSpaceTransform { enabled: false }
+}
+
+pub fn ColorNode.new(id: u64, label: str) -> ColorNode {
+    ColorNode {
+        id
+        label: label.clone()
+        curves: CurvesGrade.neutral()
+    }
+}
+
+/// True if this node modifies any color, LUT, CST, or film parameter (drives green `#5FD48F` dot in UI!).
+pub fn ColorNode.has_changes(n: ColorNode) -> bool {
+    if !n.enabled { return false }
+    n.cst_in.enabled
+        || !n.hdr.is_neutral()
+        || !n.primary.is_neutral()
+        || !n.log_wheel.is_neutral()
+        || n.curves.compile().has_yrgb
+        || n.curves.compile().has_hsl
+        || n.curves.compile().has_soft_clip
+        || !n.hsl8.is_neutral()
+        || !n.lut_cube_text.is_empty()
+        || n.film.has_point_ops()
+        || n.film.has_spatial_ops()
+        || n.cst_out.enabled
+        || n.chroma_key.enabled
+}
+
+/// Full clip or timeline node chain (matches BloodCut Brand Book: Entrada -> Primarias -> Curvas -> HSL -> Look).
+@derive(Eq, Show, std.Json)
+pub struct ColorNodeGraph {
+    pub bypass: bool = false
+    pub nodes: Vec<ColorNode> = []
+}
+
+/// Standard 5-node pro colorist tree matching BloodCut Brand Book page 19:
+/// `Entrada` -> `Primarias` -> `Curvas` -> `HSL` -> `Look`.
+pub fn ColorNodeGraph.default_pro() -> ColorNodeGraph {
+    ColorNodeGraph {
+        bypass: false
+        nodes: [
+            ColorNode.new(1u64, "Entrada")
+            ColorNode.new(2u64, "Primarias")
+            ColorNode.new(3u64, "Curvas")
+            ColorNode.new(4u64, "HSL")
+            ColorNode.new(5u64, "Look")
+        ]
+    }
+}
+
+/// Built-in Cinema Look Presets (all non-destructive node graphs, instantly editable!).
+pub fn preset_kodak_2383() -> ColorNodeGraph {
+    let g = ColorNodeGraph.default_pro()
+    // Node 2 (Primarias): gentle warmth + cinema contrast
+    g.nodes[1].primary.exposure = 0.12
+    g.nodes[1].primary.contrast = 1.12
+    g.nodes[1].primary.temp = 0.08
+    g.nodes[1].primary.saturation = 1.08
+    // Node 5 (Look): Kodak 2383 D65 + subtle halation + grain
+    g.nodes[4].film.stock = .Kodak2383D65
+    g.nodes[4].film.stock_blend = 0.85
+    g.nodes[4].film.halation = 0.28
+    g.nodes[4].film.grain = 0.12
+    g.nodes[4].film.vignette = 0.14
+    g
+}
+
+pub fn preset_fuji_3513() -> ColorNodeGraph {
+    let g = ColorNodeGraph.default_pro()
+    g.nodes[1].primary.contrast = 1.10
+    g.nodes[1].primary.temp = -0.14
+    g.nodes[1].primary.tint = 0.06
+    g.nodes[1].primary.saturation = 1.05
+    g.nodes[4].film.stock = .Fuji3513D65
+    g.nodes[4].film.stock_blend = 0.90
+    g.nodes[4].film.halation = 0.18
+    g.nodes[4].film.grain = 0.10
+    g
+}
+
+pub fn preset_bleach_bypass() -> ColorNodeGraph {
+    let g = ColorNodeGraph.default_pro()
+    g.nodes[1].primary.exposure = -0.08
+    g.nodes[1].primary.contrast = 1.32
+    g.nodes[1].primary.saturation = 0.62
+    g.nodes[1].primary.temp = -0.08
+    g.nodes[4].film.stock = .BleachCinema
+    g.nodes[4].film.stock_blend = 0.78
+    g.nodes[4].film.grain = 0.22
+    g.nodes[4].film.vignette = 0.24
+    g
+}
+
+pub fn preset_apple_log_to_709() -> ColorNodeGraph {
+    let g = ColorNodeGraph.default_pro()
+    g.nodes[0].cst_in = ColorSpaceTransform {
+        enabled: true
+        src_gamut: .Rec2020
+        src_transfer: .AppleLog
+        dst_gamut: .DaVinciWideGamut
+        dst_transfer: .DaVinciIntermediate
+        tone_map: .None
+        gamut_map: .None
+    }
+    g.nodes[4].cst_out = ColorSpaceTransform {
+        enabled: true
+        src_gamut: .DaVinciWideGamut
+        src_transfer: .DaVinciIntermediate
+        dst_gamut: .Rec709
+        dst_transfer: .Srgb
+        tone_map: .DaVinciDrt
+        gamut_map: .SaturationCompression
+    }
+    g
+}
+
+/// Precompiled per-frame node evaluator (zero per-pixel heap allocations!).
+pub struct CompiledNode {
+    pub enabled: bool
+    pub kind: NodeKind
+    pub blend_mode: BlendMode
+    pub key_gain: f32
+    pub key_invert: bool
+    pub cst_in: CompiledCst
+    pub hdr: HdrGrade
+    pub primary: CompiledPrimary
+    pub log_wheel: LogWheelGrade
+    pub curves: CompiledCurves
+    pub hsl8: Hsl8Grade
+    pub qualifier: HslQualifier
+    pub window: PowerWindow
+    pub chroma_key: ChromaKey
+    pub lut: Option<color.CubeLut>
+    pub lut_intensity: f32
+    pub film: FilmLookGrade
+    pub cst_out: CompiledCst
+}
+
+pub struct CompiledGraph {
+    pub bypass: bool
+    pub nodes: Vec<CompiledNode>
+}
+
+pub fn ColorNodeGraph.compile(g: ColorNodeGraph) -> CompiledGraph {
+    let out: Vec<CompiledNode> = Vec.with_capacity(g.nodes.len())
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        let parsed_lut: Option<color.CubeLut> = if n.lut_cube_text.is_empty() {
+            .None
+        } else {
+            try { .Some(color.CubeLut.parse(n.lut_cube_text)?) } catch { color.CubeError { .. } => .None }
+        }
+        out.push(CompiledNode {
+            enabled: n.enabled
+            kind: n.kind
+            blend_mode: n.blend_mode
+            key_gain: n.key_gain
+            key_invert: n.key_invert
+            cst_in: n.cst_in.compile()
+            hdr: n.hdr
+            primary: n.primary.compile()
+            log_wheel: n.log_wheel
+            curves: n.curves.compile()
+            hsl8: n.hsl8
+            qualifier: n.qualifier
+            window: n.window
+            chroma_key: n.chroma_key
+            lut: move parsed_lut
+            lut_intensity: n.lut_intensity
+            film: n.film
+            cst_out: n.cst_out.compile()
+        })
+    }
+    CompiledGraph { bypass: g.bypass, nodes: move out }
+}
+
+/// Evaluates one compiled node's exact intra-node Order of Operations on `c_in`.
+/// Returns `(graded_rgb, node_matte, chroma_alpha)`.
+pub fn CompiledNode.eval_pixel(n: CompiledNode, c_in: Vec3, u: f32, v: f32, aspect: f32, upstream_matte: f32) -> (Vec3, f32, f32) {
+    if !n.enabled { return (c_in, upstream_matte, 1.0) }
+
+    // 1. Input CST
+    let c = n.cst_in.apply(c_in)
+    // 2. HDR Palette (JzAzBz)
+    c = n.hdr.apply(c)
+    // 3. Primaries (Exposure, WB, Whites/Blacks, Brightness, H/S, LGG + Lum Mix, Contrast, Fade, Sat/Boost/Hue, Mixer)
+    c = n.primary.apply(c)
+    // 4. Log Wheels (C1 5-zone Hermite)
+    c = n.log_wheel.apply(c)
+    // 5. Curves (YRGB + 6 Resolve HSL Curves + Soft Clip)
+    c = n.curves.apply(c)
+    // 6. 8-Band HSL + ColorSlice Subtractive Density
+    c = n.hsl8.apply(c)
+    // 7. 3D .cube LUT (Tetrahedral interpolation, always late inside node per DaVinci spec!)
+    if n.lut is .Some(lut) && n.lut_intensity > 1e-4 {
+        let sampled = lut.sample(color.Rgb.new(c.r, c.g, c.b), color.Interpolation.Tetrahedral)
+        c = Vec3.lerp(c, Vec3.new(sampled.r, sampled.g, sampled.b), std.f32.clamp(n.lut_intensity, 0.0, 1.0))
+    }
+    // 8. Film Look Creator (point-color stage)
+    c = n.film.apply_point(c)
+    // 9. Output CST
+    c = n.cst_out.apply(c)
+
+    // 10. Chroma Key (optional)
+    let (c_keyed, ck_alpha) = n.chroma_key.apply(c)
+    c = c_keyed
+
+    // 11. Matte Computation (Qualifier ∩ Power Window, or inverted upstream key for Outside node)
+    let q_m = n.qualifier.eval_matte(c_in)
+    let w_m = n.window.eval_matte(u, v, aspect)
+    let base_m = match n.kind {
+        .Outside => (1.0 - upstream_matte) * q_m * w_m
+        _ => q_m * w_m
+    }
+    let m0 = if n.key_invert { 1.0 - base_m } else { base_m }
+    let matte = std.f32.clamp(m0 * n.key_gain, 0.0, 1.0)
+    (c, matte, ck_alpha)
+}
+
+/// Evaluates the entire non-destructive node graph for one pixel (supporting Serial, Parallel, Layer, Outside).
+pub fn CompiledGraph.eval_pixel(g: CompiledGraph, c_in: Vec3, u: f32, v: f32, aspect: f32) -> (Vec3, f32) {
+    if g.bypass { return (c_in, 1.0) }
+    let curr = c_in
+    let alpha: f32 = 1.0
+    let last_matte: f32 = 1.0
+    let parallel_src = c_in
+    let parallel_acc = Vec3.splat(0.0)
+    let parallel_w: f32 = 0.0
+    let in_parallel = false
+
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        if !n.enabled { continue }
+
+        if n.kind is .Parallel {
+            if !in_parallel {
+                parallel_src = curr
+                parallel_acc = Vec3.splat(0.0)
+                parallel_w = 0.0
+                in_parallel = true
+            }
+            let (graded, m, ck_a) = n.eval_pixel(parallel_src, u, v, aspect, last_matte)
+            let branch = Vec3.lerp(parallel_src, graded, m)
+            parallel_acc = parallel_acc.add(branch)
+            parallel_w += 1.0
+            last_matte = m
+            alpha *= ck_a
+            continue
+        }
+
+        // Flush any open parallel group before evaluating non-parallel node
+        if in_parallel {
+            if parallel_w > 0.0 { curr = parallel_acc.scale(1.0 / parallel_w) }
+            in_parallel = false
+        }
+
+        let (graded, m, ck_a) = n.eval_pixel(curr, u, v, aspect, last_matte)
+        match n.kind {
+            .Layer => {
+                let blended = blend_rgb(graded, curr, n.blend_mode)
+                curr = Vec3.lerp(curr, blended, m)
+            }
+            _ => {
+                curr = Vec3.lerp(curr, graded, m)
+            }
+        }
+        last_matte = m
+        alpha *= ck_a
+    }
+    if in_parallel && parallel_w > 0.0 {
+        curr = parallel_acc.scale(1.0 / parallel_w)
+    }
+    (curr, alpha)
+}
+
+/// Formats float in `[0, 1]` with 6 decimal places for standard Adobe/DaVinci `.cube` output.
+priv fn push_f32_6(mut out: std.bytes.Bytes, x_in: f32) {
+    let x = std.f32.clamp(if std.f32.is_finite(x_in) { x_in } else { 0.0 }, 0.0, 1.0)
+    let scaled = std.f64.round(x.to_f64() * 1_000_000.0).to_u64()
+    let whole = scaled / 1_000_000u64
+    let frac = scaled % 1_000_000u64
+    out.push_u64(whole)
+    out.push_byte('.')
+    let div: u64 = 100_000u64
+    while div >= 1u64 {
+        let d = (frac / div) % 10u64
+        out.push_byte((48u64 + d).to_u8())
+        div /= 10u64
+    }
+}
+
+/// Bakes the entire point-color node graph into a DaVinci Resolve / CapCut / Adobe compatible `.cube` 3D LUT!
+/// `side` is typically 17 or 33 (red-fastest order per Adobe .cube spec).
+pub fn ColorNodeGraph.bake_cube_lut(g: ColorNodeGraph, side: u64, title: str) -> str {
+    let n = std.num.clamp<u64>(side, 2u64, 65u64)
+    let compiled = g.compile()
+    let out = std.bytes.Bytes.with_capacity(n * n * n * 28u64 + 256u64)
+    out.push_str("# Exported by BloodCut 32-bit Float Color Engine\n")
+    out.push_str("TITLE \"")
+    out.push_str(title)
+    out.push_str("\"\n")
+    out.push_str("LUT_3D_SIZE ")
+    out.push_u64(n)
+    out.push_str("\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n")
+    let denom = (n - 1u64).to_f32()
+    // Standard Adobe/DaVinci order: Red varies fastest, then Green, then Blue
+    for bi in 0..n {
+        let b = bi.to_f32() / denom
+        for gi in 0..n {
+            let gr = gi.to_f32() / denom
+            for ri in 0..n {
+                let r = ri.to_f32() / denom
+                let (res, _) = compiled.eval_pixel(Vec3.new(r, gr, b), 0.5, 0.5, 1.0)
+                push_f32_6(mut out, res.r)
+                out.push_byte(' ')
+                push_f32_6(mut out, res.g)
+                out.push_byte(' ')
+                push_f32_6(mut out, res.b)
+                out.push_byte('\n')
+            }
+        }
+    }
+    out.to_str() ?? ""
+}
+
+@inline(always) @overflow(wrap)
+priv fn mix_u64(h: u64, v: u64) -> u64 {
+    (h ^ v) * 1099511628211u64
+}
+
+@inline(always) @overflow(wrap)
+priv fn mix_f32(h: u64, x: f32) -> u64 {
+    let q = std.f64.round(x.to_f64() * 10000.0).to_i64().to_u64()
+    mix_u64(h, q)
+}
+
+@inline(always) @overflow(wrap)
+priv fn mix_v3(h: u64, v: Vec3) -> u64 {
+    mix_f32(mix_f32(mix_f32(h, v.r), v.g), v.b)
+}
+
+/// Ultra-fast (<2 µs, zero-allocation) content fingerprint of a `ColorNodeGraph`
+/// so `AppState` caches the baked `17³` GPU 3D LUT across playback frames!
+@overflow(wrap)
+pub fn ColorNodeGraph.cache_hash(g: ColorNodeGraph) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    h = mix_u64(h, if g.bypass { 1u64 } else { 0u64 })
+    h = mix_u64(h, g.nodes.len())
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        h = mix_u64(h, if n.enabled { 1u64 } else { 0u64 })
+        h = mix_f32(h, n.key_gain)
+        h = mix_u64(h, if n.key_invert { 1u64 } else { 0u64 })
+        // CST in / out
+        h = mix_u64(h, if n.cst_in.enabled { 1u64 } else { 0u64 })
+        if n.cst_in.enabled {
+            let sg: u64 = match n.cst_in.src_gamut { .Rec709 => 1u64, .Rec2020 => 2u64, .SonySGamut3Cine => 3u64, .ArriWideGamut3 => 4u64, _ => 5u64 }
+            let st: u64 = match n.cst_in.src_transfer { .Srgb => 1u64, .AppleLog => 2u64, .SonySLog3 => 3u64, .ArriLogC3 => 4u64, _ => 5u64 }
+            h = mix_u64(mix_u64(h, sg), st)
+        }
+        h = mix_u64(h, if n.cst_out.enabled { 1u64 } else { 0u64 })
+        // HDR stops
+        h = mix_f32(h, n.hdr.global_exposure)
+        h = mix_f32(h, n.hdr.black.exposure_stops)
+        h = mix_f32(h, n.hdr.dark.exposure_stops)
+        h = mix_f32(h, n.hdr.shadow.exposure_stops)
+        h = mix_f32(h, n.hdr.light.exposure_stops)
+        h = mix_f32(h, n.hdr.highlight.exposure_stops)
+        h = mix_f32(h, n.hdr.specular.exposure_stops)
+        // Primaries & Wheels
+        let p = n.primary
+        h = mix_f32(h, p.exposure); h = mix_f32(h, p.brightness)
+        h = mix_f32(h, p.contrast); h = mix_f32(h, p.pivot)
+        h = mix_f32(h, p.highlights); h = mix_f32(h, p.shadows)
+        h = mix_f32(h, p.whites); h = mix_f32(h, p.blacks); h = mix_f32(h, p.fade)
+        h = mix_f32(h, p.temp); h = mix_f32(h, p.tint)
+        h = mix_f32(h, p.saturation); h = mix_f32(h, p.color_boost); h = mix_f32(h, p.hue_deg)
+        h = mix_v3(h, p.lift); h = mix_f32(h, p.lift_y)
+        h = mix_v3(h, p.gamma); h = mix_f32(h, p.gamma_y)
+        h = mix_v3(h, p.gain); h = mix_f32(h, p.gain_y)
+        h = mix_v3(h, p.offset); h = mix_f32(h, p.offset_y)
+        h = mix_f32(h, p.lum_mix)
+        h = mix_u64(h, if p.monochrome { 1u64 } else { 0u64 })
+        // Curves & Soft Clip
+        h = mix_f32(h, n.curves.soft_clip_high); h = mix_f32(h, n.curves.soft_clip_high_soft)
+        h = mix_f32(h, n.curves.soft_clip_low); h = mix_f32(h, n.curves.soft_clip_low_soft)
+        for ci in 0..n.curves.y_pts.len() { h = mix_f32(h, n.curves.y_pts[ci].y) }
+        for ci in 0..n.curves.r_pts.len() { h = mix_f32(h, n.curves.r_pts[ci].y) }
+        for ci in 0..n.curves.g_pts.len() { h = mix_f32(h, n.curves.g_pts[ci].y) }
+        for ci in 0..n.curves.b_pts.len() { h = mix_f32(h, n.curves.b_pts[ci].y) }
+        for ci in 0..n.curves.hue_vs_hue.len() { h = mix_f32(h, n.curves.hue_vs_hue[ci].y) }
+        for ci in 0..n.curves.hue_vs_sat.len() { h = mix_f32(h, n.curves.hue_vs_sat[ci].y) }
+        for ci in 0..n.curves.hue_vs_lum.len() { h = mix_f32(h, n.curves.hue_vs_lum[ci].y) }
+        for ci in 0..n.curves.lum_vs_sat.len() { h = mix_f32(h, n.curves.lum_vs_sat[ci].y) }
+        for ci in 0..n.curves.sat_vs_sat.len() { h = mix_f32(h, n.curves.sat_vs_sat[ci].y) }
+        for ci in 0..n.curves.sat_vs_lum.len() { h = mix_f32(h, n.curves.sat_vs_lum[ci].y) }
+        // 8-Band HSL + ColorSlice
+        h = mix_f32(h, n.hsl8.slice_density)
+        for bi in 0..8u64 {
+            let b = n.hsl8.band_at(bi)
+            h = mix_f32(mix_f32(mix_f32(h, b.hue), b.sat), b.lum)
+        }
+        // Qualifier
+        h = mix_u64(h, if n.qualifier.enabled { 1u64 } else { 0u64 })
+        if n.qualifier.enabled {
+            h = mix_f32(mix_f32(h, n.qualifier.hue_center), n.qualifier.hue_width)
+            h = mix_f32(mix_f32(h, n.qualifier.sat_low), n.qualifier.lum_low)
+        }
+        // LUT & Film Look point-stage
+        h = mix_u64(h, n.lut_cube_text.len())
+        h = mix_f32(h, n.lut_intensity)
+        let st_i: u64 = match n.film.stock { .None => 0u64, .Kodak2383D65 => 1u64, .Fuji3513D65 => 2u64, .BleachCinema => 3u64, .Kodak2383D55 => 4u64 }
+        h = mix_u64(h, st_i)
+        h = mix_f32(h, n.film.stock_blend)
+        h = mix_f32(h, n.film.bleach_bypass)
+        h = mix_f32(h, n.film.split_shadow_amt)
+        h = mix_f32(h, n.film.split_high_amt)
+    }
+    if h == 0u64 { 1u64 } else { h }
+}

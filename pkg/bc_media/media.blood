@@ -1,0 +1,1041 @@
+/// Native Apple Metal GPU Compute Grading, Apple Vision Neural Engine Person Segmentation,
+/// AVFoundation/VideoToolbox Frame Decoder, CoreAudio 4-Band Mixer & Live Microphone Recorder,
+/// Image Loader (`pkg/image`), and Multi-Codec FFmpeg Hardware Video Exporter (H.264/H.265/ProRes + Subtitles).
+namespace bc_media
+
+@repr(C) @derive(Copy)
+pub struct BcMetalGradeUniforms {
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub lut3d_size: u32 = 0u32
+    pub flags: u32 = 0u32
+    pub qc_mode: u32 = 0u32
+    pub grain_seed: u32 = 1u32
+    pub wipe_x: f32 = 0.5
+    pub zebra_thr: f32 = 0.95
+    pub lut3d_intensity: f32 = 1.0
+    pub halation: f32 = 0.0
+    pub halation_thr: f32 = 0.72
+    pub grain: f32 = 0.0
+    pub vignette: f32 = 0.0
+    pub vignette_soft: f32 = 0.65
+    pub exposure: f32 = 0.0
+    pub contrast: f32 = 1.0
+    pub pivot: f32 = 0.435
+    pub saturation: f32 = 1.0
+    pub temp: f32 = 0.0
+    pub tint: f32 = 0.0
+    pub bloom: f32 = 0.0
+    pub bloom_thr: f32 = 0.75
+    pub sharpen: f32 = 0.0
+    pub midtone_detail: f32 = 0.0
+}
+
+@repr(C) @derive(Copy)
+pub struct BcMediaProbe {
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+    pub duration_ms: i64 = 0
+    pub fps: f32 = 24.0
+    pub has_audio: u32 = 0u32
+    pub ok: u32 = 0u32
+}
+
+@repr(C) @derive(Copy)
+pub struct BcAudioMixState {
+    pub time_sec: f32 = 0.0
+    pub playing: u32 = 0u32
+    pub gain_db: [f32; 4] = [1.0, -6.0, -10.0, 0.0]
+    pub muted: [u32; 4] = [0u32; 4]
+    pub solo: [u32; 4] = [0u32; 4]
+    pub eq_low_db: f32 = 0.0
+    pub eq_lowmid_db: f32 = 0.0
+    pub eq_highmid_db: f32 = 1.5
+    pub eq_high_db: f32 = 0.8
+    pub voice_isolate: f32 = 0.35
+    pub voice_echo: f32 = 0.20
+    pub voice_de_ess: f32 = 0.30
+    pub voice_leveler: f32 = 0.40
+    pub voice_pan: f32 = 0.0
+    pub auto_duck: u32 = 1u32
+    pub rec_gain_db: f32 = 0.0
+    pub rec_muted: u32 = 0u32
+    pub voice_fx: u32 = 0u32
+    pub synth_demo: u32 = 0u32
+    pub v1_gain_db: f32 = 0.0
+    pub time_ms: i64 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct BcUpdateSnapshot {
+    pub status: u32 = 0u32
+    pub remote_build: u32 = 0u32
+    pub current_build: u32 = 1u32
+    pub auto_check: u32 = 1u32
+    pub progress: f32 = 0.0
+    pub bytes_done: i64 = 0
+    pub bytes_total: i64 = 0
+    pub size_bytes: i64 = 0
+}
+
+pub shareable extern service MetalSys {
+    fn available() -> u32 = "bc_metal_available"
+    fn device_name(mut out_buf: [u8]) -> u32 = "bc_metal_device_name"
+    fn grade_rgba8(
+        src_rgba: [u8],
+        mut dst_rgba: [u8],
+        lut3d_rgb: [f32],
+        u: BcMetalGradeUniforms,
+    ) -> u32 = "bc_metal_grade_rgba8"
+    fn probe_video(path: [u8], mut out_probe: BcMediaProbe) = "bc_av_probe_video"
+    fn decode_frame_rgba8(
+        path: [u8],
+        time_ms: i64,
+        target_w: u32,
+        target_h: u32,
+        mut dst_rgba: [u8],
+    ) -> u32 = "bc_av_decode_frame_rgba8"
+    fn decode_frame_ex_rgba8(
+        path: [u8],
+        time_ms: i64,
+        target_w: u32,
+        target_h: u32,
+        mode: u32,
+        mut dst_rgba: [u8],
+    ) -> u32 = "bc_av_decode_frame_ex_rgba8"
+    fn viewport_take_ready() -> u32 = "bc_av_viewport_take_ready"
+    fn prefetch_clip(
+        path: [u8],
+        start_ms: i64,
+        target_w: u32,
+        target_h: u32,
+    ) = "bc_av_prefetch_clip"
+    fn get_filmstrip_tile_rgba8(
+        path: [u8],
+        time_ms: i64,
+        tol_ms: i64,
+        tile_w: u32,
+        tile_h: u32,
+        enqueue_on_miss: u32,
+        mut dst_rgba: [u8],
+    ) -> u32 = "bc_av_get_filmstrip_tile_rgba8"
+    fn filmstrip_take_dirty() -> u32 = "bc_av_filmstrip_take_dirty"
+    fn has_local_proxy(path: [u8]) -> u32 = "bc_av_has_local_proxy"
+    fn ensure_proxy(path: [u8]) = "bc_av_ensure_proxy"
+    fn trim_idle_memory() = "bc_av_trim_idle_memory"
+    fn pinch_install() = "bc_av_pinch_install"
+    fn pinch_take(mut out_5: [f32]) -> u32 = "bc_av_pinch_take"
+    fn purge_av_caches() = "bc_av_purge_caches"
+    fn vision_segment_person(
+        src_rgba: [u8],
+        w: u32,
+        h: u32,
+        mut out_alpha: [u8],
+    ) -> u32 = "bc_vision_segment_person"
+    fn vision_segment_person_fast(
+        src_rgba: [u8],
+        w: u32,
+        h: u32,
+        fast_mode: u32,
+        mut out_alpha: [u8],
+    ) -> u32 = "bc_vision_segment_person_fast"
+    fn vision_purge_cache() = "bc_vision_purge_cache"
+    fn vision_detect_subject_box(
+        src_rgba: [u8],
+        w: u32,
+        h: u32,
+        mut out_4_floats: [f32],
+    ) -> u32 = "bc_vision_detect_subject_box"
+    fn audio_start() -> u32 = "bc_audio_start"
+    fn audio_stop() = "bc_audio_stop"
+    fn audio_update_mix(mix: BcAudioMixState) = "bc_audio_update_mix"
+    fn audio_get_levels(mut out_4_levels: [f32]) = "bc_audio_get_levels"
+    fn audio_load_clip_file(slot: u32, path: [u8]) -> u32 = "bc_audio_load_clip_file"
+    fn audio_prepare_v1_clip(
+        clip_id: u64,
+        path: [u8],
+        tl_start_ms: i64,
+        src_in_ms: i64,
+        dur_ms: i64,
+    ) = "bc_audio_prepare_v1_clip"
+    fn audio_prefetch_v1_clip(
+        clip_id: u64,
+        path: [u8],
+        tl_start_ms: i64,
+        src_in_ms: i64,
+        dur_ms: i64,
+    ) = "bc_audio_prefetch_v1_clip"
+    fn audio_get_playhead_ms() -> i64 = "bc_audio_get_playhead_ms"
+    fn audio_clear_clips() = "bc_audio_clear_clips"
+    fn audio_rec_start(path: [u8]) -> u32 = "bc_audio_rec_start"
+    fn audio_rec_stop() -> i64 = "bc_audio_rec_stop"
+    fn audio_rec_level() -> f32 = "bc_audio_rec_level"
+    fn audio_default_output_name(mut out_buf: [u8]) -> u32 = "bc_audio_default_output_name"
+    fn audio_default_input_name(mut out_buf: [u8]) -> u32 = "bc_audio_default_input_name"
+    fn fonts_count() -> u32 = "bc_fonts_count"
+    fn fonts_name_at(idx: u32, mut out_buf: [u8]) -> u32 = "bc_fonts_name_at"
+    fn fonts_render_title_rgba8(
+        text_utf8: [u8],
+        font_utf8: [u8],
+        font_size_px: f32,
+        align: u32,
+        color_hex: u32,
+        opacity: f32,
+        y_norm: f32,
+        clear_buf: u32,
+        width: u32,
+        height: u32,
+        mut dst_rgba: [u8],
+    ) -> u32 = "bc_fonts_render_title_rgba8"
+    fn upd_init() = "bc_upd_init"
+    fn upd_current_version(mut out_buf: [u8]) -> u32 = "bc_upd_current_version"
+    fn upd_get_feed_url(mut out_buf: [u8]) -> u32 = "bc_upd_get_feed_url"
+    fn upd_get_skipped_version(mut out_buf: [u8]) -> u32 = "bc_upd_get_skipped_version"
+    fn upd_save_config(
+        feed_url: [u8],
+        auto_check: u32,
+        skipped_ver: [u8],
+    ) = "bc_upd_save_config"
+    fn upd_check_async(feed_url: [u8], ignore_skipped: u32) = "bc_upd_check_async"
+    fn upd_download_and_install_async() = "bc_upd_download_and_install_async"
+    fn upd_take_dirty() -> u32 = "bc_upd_take_dirty"
+    fn upd_get_snapshot(mut out_snap: BcUpdateSnapshot) = "bc_upd_get_snapshot"
+    fn upd_get_field(field: u32, mut out_buf: [u8]) -> u32 = "bc_upd_get_field"
+}
+
+/// Returns the COMPLETE sorted catalog of installed font families on this Mac via CoreText!
+pub fn system_font_families() -> Vec<str> needs { MetalSys } {
+    let n = MetalSys.fonts_count()
+    let out: Vec<str> = Vec.with_capacity(n.to_u64() + 4u64)
+    let buf = std.bytes.Bytes.zeroed(160u64)
+    for i in 0..n.to_u64() {
+        let len = {
+            let s: [u8] = buf.slice_mut(0u64, 160u64)
+            MetalSys.fonts_name_at(i.to_u32(), mut s)
+        }
+        if len > 0u32 {
+            let name = try { std.text.from_utf8_slice(buf.view_of()[0..len.to_u64()])? } catch { _ => "" }
+            if !name.is_empty() { out.push(move name) }
+        }
+    }
+    if out.is_empty() {
+        out.push("Helvetica Neue"); out.push("Inter"); out.push("Georgia"); out.push("Menlo")
+    }
+    out
+}
+
+/// Resolves the effective macOS font family name for a `TitleParams` (prefers explicit `font_family`,
+/// falling back cleanly to `font_id`: 0=Anton/Impact, 1=Inter/Helvetica Neue, 2=JetBrains Mono/Menlo).
+pub fn resolve_title_font_family(tp: bc_timeline.TitleParams) -> str {
+    if !tp.font_family.is_empty() { return tp.font_family.clone() }
+    match tp.font_id {
+        1u8 => "Helvetica Neue"
+        2u8 => "Menlo"
+        _ => "Impact"
+    }
+}
+
+/// Renders a real anti-aliased CoreText title in ANY installed Mac font into `dst_rgba`.
+/// When `clear_buf == true`, clears `dst_rgba` to transparent RGBA8 first (overlay texture mode);
+/// when `clear_buf == false`, alpha-composites directly over the existing video frame!
+pub fn render_title_coretext_rgba8(
+    tp: bc_timeline.TitleParams,
+    opacity_pct: f32,
+    w: u64,
+    h: u64,
+    clear_buf: bool,
+    mut dst_rgba: Vec<u8>,
+) -> bool needs { MetalSys } {
+    let need = w * h * 4u64
+    if dst_rgba.len() != need { dst_rgba = Vec.filled<u8>(need, 0u8) }
+    let fam = resolve_title_font_family(tp)
+    let tb: [u8] = tp.text
+    let fb: [u8] = fam
+    let px_sz = std.f32.clamp(tp.size_pt * (h.to_f32() / 420.0), 14.0, 160.0)
+    let y_n = if tp.behind_person { 0.66 } else { std.f32.clamp(tp.y_norm, 0.12, 0.90) }
+    let op = std.f32.clamp(opacity_pct / 100.0, 0.0, 1.0)
+    let ok = {
+        let dst_s: [u8] = dst_rgba.slice_mut(0u64, need)
+        MetalSys.fonts_render_title_rgba8(
+            tb, fb, px_sz, tp.align.to_u32(), tp.color_hex, op, y_n,
+            if clear_buf { 1u32 } else { 0u32 }, w.to_u32(), h.to_u32(), mut dst_s,
+        )
+    }
+    ok != 0u32
+}
+
+/// Persistent AI Catalog path (`~/.bloodcut/catalog/catalog.json`).
+pub fn ai_catalog_path() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    "${home}/.bloodcut/catalog/catalog.json"
+}
+
+pub fn load_ai_catalog() -> bc_timeline.AiCatalog needs { std.sys.Fs, std.sys.Env } {
+    let p = ai_catalog_path()
+    let txt = try { std.sys.Fs.read_text(p)? } catch { _ => "" }
+    if txt.is_empty() { return bc_timeline.AiCatalog.empty() }
+    bc_timeline.ai_catalog_from_json(txt) ?? bc_timeline.AiCatalog.empty()
+}
+
+pub fn save_ai_catalog(cat: bc_timeline.AiCatalog) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let dir = "${home}/.bloodcut/catalog"
+    let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+    let p = "${dir}/catalog.json"
+    let json = bc_timeline.ai_catalog_to_json(cat)
+    try { std.sys.write_text(p, json)?; true } catch { _ => false }
+}
+
+pub fn audio_start() -> bool needs { MetalSys } { MetalSys.audio_start() != 0u32 }
+pub fn audio_stop() needs { MetalSys } { MetalSys.audio_stop() }
+pub fn audio_update_mix(mix: BcAudioMixState) needs { MetalSys } { MetalSys.audio_update_mix(mix) }
+pub fn audio_get_levels() -> [f32; 4] needs { MetalSys } {
+    let lv: [f32; 4] = [0.0; 4]
+    MetalSys.audio_get_levels(mut lv)
+    lv
+}
+pub fn audio_load_clip(slot: u32, path: str) -> bool needs { MetalSys } {
+    if path.is_empty() { return false }
+    let pb: [u8] = path
+    MetalSys.audio_load_clip_file(slot, pb) != 0u32
+}
+pub fn audio_prepare_v1_clip(clip_id: u64, path: str, tl_start_ms: i64, src_in_ms: i64, dur_ms: i64) needs { MetalSys } {
+    let pb: [u8] = path
+    MetalSys.audio_prepare_v1_clip(clip_id, pb, tl_start_ms, src_in_ms, dur_ms)
+}
+pub fn audio_prefetch_v1_clip(clip_id: u64, path: str, tl_start_ms: i64, src_in_ms: i64, dur_ms: i64) needs { MetalSys } {
+    if path.is_empty() { return }
+    let pb: [u8] = path
+    MetalSys.audio_prefetch_v1_clip(clip_id, pb, tl_start_ms, src_in_ms, dur_ms)
+}
+pub fn audio_get_playhead_ms() -> i64 needs { MetalSys } {
+    MetalSys.audio_get_playhead_ms()
+}
+pub fn audio_clear_clips() needs { MetalSys } { MetalSys.audio_clear_clips() }
+
+pub fn audio_rec_start(path: str) -> bool needs { MetalSys } {
+    if path.is_empty() { return false }
+    let pb: [u8] = path
+    MetalSys.audio_rec_start(pb) != 0u32
+}
+pub fn audio_rec_stop() -> i64 needs { MetalSys } { MetalSys.audio_rec_stop() }
+pub fn audio_rec_level() -> f32 needs { MetalSys } { MetalSys.audio_rec_level() }
+
+pub fn audio_default_output_name() -> str needs { MetalSys } {
+    let buf = std.bytes.Bytes.zeroed(128u64)
+    let n = { let s: [u8] = buf.slice_mut(0u64, 128u64); MetalSys.audio_default_output_name(mut s) }
+    if n == 0u32 { return "Salida del sistema" }
+    try { std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()])? } catch { std.Malformed { .. } => "Salida del sistema" }
+}
+
+pub fn audio_default_input_name() -> str needs { MetalSys } {
+    let buf = std.bytes.Bytes.zeroed(128u64)
+    let n = { let s: [u8] = buf.slice_mut(0u64, 128u64); MetalSys.audio_default_input_name(mut s) }
+    if n == 0u32 { return "Micrófono del Mac" }
+    try { std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()])? } catch { std.Malformed { .. } => "Micrófono del Mac" }
+}
+
+pub fn av_prefetch_clip(path: str, start_ms: i64, w: u64, h: u64) needs { MetalSys } {
+    if path.is_empty() || w == 0u64 || h == 0u64 { return }
+    let pb: [u8] = path
+    MetalSys.prefetch_clip(pb, start_ms, w.to_u32(), h.to_u32())
+}
+
+pub fn av_viewport_take_ready() -> bool needs { MetalSys } {
+    MetalSys.viewport_take_ready() != 0u32
+}
+
+/// Non-blocking real-frame timeline filmstrip tile lookup (`96x54` RGBA8).
+/// Returns `true` on cache hit (copied into `dst_rgba`), `false` on miss.
+/// When `enqueue_on_miss == false` (active pan/zoom), does ZERO background work!
+pub fn av_get_filmstrip_tile_rgba8(
+    path: str,
+    time_ms: i64,
+    tol_ms: i64,
+    w: u64,
+    h: u64,
+    enqueue_on_miss: bool,
+    mut dst_rgba: Vec<u8>,
+) -> bool needs { MetalSys } {
+    if path.is_empty() || w == 0u64 || h == 0u64 { return false }
+    let need = w * h * 4u64
+    if dst_rgba.len() != need { dst_rgba = Vec.filled<u8>(need, 12u8) }
+    let pb: [u8] = path
+    let ok = {
+        let dst_s: [u8] = dst_rgba.slice_mut(0u64, need)
+        MetalSys.get_filmstrip_tile_rgba8(pb, time_ms, tol_ms, w.to_u32(), h.to_u32(), if enqueue_on_miss { 1u32 } else { 0u32 }, mut dst_s)
+    }
+    ok != 0u32
+}
+
+pub fn av_filmstrip_take_dirty() -> bool needs { MetalSys } {
+    MetalSys.filmstrip_take_dirty() != 0u32
+}
+
+pub fn av_has_local_proxy(path: str) -> bool needs { MetalSys } {
+    if path.is_empty() { return false }
+    let pb: [u8] = path
+    MetalSys.has_local_proxy(pb) != 0u32
+}
+
+pub fn av_ensure_proxy(path: str) needs { MetalSys } {
+    if path.is_empty() { return }
+    let pb: [u8] = path
+    MetalSys.ensure_proxy(pb)
+}
+
+pub fn av_trim_idle_memory() needs { MetalSys } {
+    MetalSys.trim_idle_memory()
+}
+
+pub fn upd_init() needs { MetalSys } { MetalSys.upd_init() }
+
+pub fn upd_current_version() -> str needs { MetalSys } {
+    let buf = std.bytes.Bytes.zeroed(64u64)
+    let n = { let s: [u8] = buf.slice_mut(0u64, 64u64); MetalSys.upd_current_version(mut s) }
+    if n == 0u32 { return "1.0.0" }
+    try { std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()])? } catch { _ => "1.0.0" }
+}
+
+pub fn upd_get_feed_url() -> str needs { MetalSys } {
+    let buf = std.bytes.Bytes.zeroed(512u64)
+    let n = { let s: [u8] = buf.slice_mut(0u64, 512u64); MetalSys.upd_get_feed_url(mut s) }
+    if n == 0u32 { return "" }
+    try { std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()])? } catch { _ => "" }
+}
+
+pub fn upd_get_skipped_version() -> str needs { MetalSys } {
+    let buf = std.bytes.Bytes.zeroed(64u64)
+    let n = { let s: [u8] = buf.slice_mut(0u64, 64u64); MetalSys.upd_get_skipped_version(mut s) }
+    if n == 0u32 { return "" }
+    try { std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()])? } catch { _ => "" }
+}
+
+pub fn upd_save_config(feed_url: str, auto_check: bool, skipped_ver: str) needs { MetalSys } {
+    let fb: [u8] = feed_url
+    let sb: [u8] = skipped_ver
+    MetalSys.upd_save_config(fb, if auto_check { 1u32 } else { 0u32 }, sb)
+}
+
+pub fn upd_check_async(feed_url: str, ignore_skipped: bool) needs { MetalSys } {
+    let fb: [u8] = feed_url
+    MetalSys.upd_check_async(fb, if ignore_skipped { 1u32 } else { 0u32 })
+}
+
+pub fn upd_download_and_install_async() needs { MetalSys } {
+    MetalSys.upd_download_and_install_async()
+}
+
+pub fn upd_take_dirty() -> bool needs { MetalSys } {
+    MetalSys.upd_take_dirty() != 0u32
+}
+
+pub fn upd_get_snapshot() -> BcUpdateSnapshot needs { MetalSys } {
+    let snap = BcUpdateSnapshot {}
+    MetalSys.upd_get_snapshot(mut snap)
+    snap
+}
+
+pub fn upd_get_field(field: u32) -> str needs { MetalSys } {
+    let cap: u64 = if field == 2u32 { 2048u64 } else { 512u64 }
+    let buf = std.bytes.Bytes.zeroed(cap)
+    let n = { let s: [u8] = buf.slice_mut(0u64, cap); MetalSys.upd_get_field(field, mut s) }
+    if n == 0u32 { return "" }
+    try { std.text.from_utf8_slice(buf.view_of()[0..n.to_u64()])? } catch { _ => "" }
+}
+
+pub fn pinch_install() needs { MetalSys } {
+    MetalSys.pinch_install()
+}
+
+/// Returns `(active, magnification_delta, cursor_x_pt, cursor_y_pt, win_w_pt, win_h_pt)`.
+pub fn pinch_take() -> (bool, f32, f32, f32, f32, f32) needs { MetalSys } {
+    let out: [f32; 5] = [0.0; 5]
+    let ok = MetalSys.pinch_take(mut out)
+    (ok != 0u32, out[0], out[1], out[2], out[3], out[4])
+}
+
+pub fn av_purge_caches() needs { MetalSys } {
+    MetalSys.purge_av_caches()
+    MetalSys.vision_purge_cache()
+}
+
+pub fn has_metal() -> bool needs { MetalSys } {
+    MetalSys.available() != 0u32
+}
+
+/// Runs Apple Silicon Neural Engine Face Detection + Attention Saliency to find `(kind, cx, cy, bw, bh)` in `[0..1]`.
+/// `kind`: 2=Face detected, 1=Salient subject detected, 0=Default center.
+pub fn detect_subject_box_vision(src_rgba: [u8], w: u64, h: u64) -> (u32, f32, f32, f32, f32) needs { MetalSys } {
+    let box4: [f32; 4] = [0.5, 0.45, 0.30, 0.35]
+    let k = MetalSys.vision_detect_subject_box(src_rgba, w.to_u32(), h.to_u32(), mut box4)
+    (k, box4[0], box4[1], box4[2], box4[3])
+}
+
+pub fn metal_device_name() -> str needs { MetalSys } {
+    let buf = std.bytes.Bytes.zeroed(128u64)
+    let n = {
+        let s: [u8] = buf.slice_mut(0u64, 128u64)
+        MetalSys.device_name(mut s)
+    }
+    if n == 0u32 { return "CPU" }
+    let v = buf.view_of()[0..n.to_u64()]
+    try { std.text.from_utf8_slice(v)? } catch { std.Malformed { .. } => "Apple Metal" }
+}
+
+/// Bakes the entire point-color `ColorNodeGraph` into a flat `17^3 x 3` float32 tetrahedral 3D LUT.
+pub fn bake_graph_to_gpu_lut17(g: bc_color.ColorNodeGraph) -> Vec<f32> {
+    let n: u64 = 17u64
+    let compiled = g.compile()
+    let out: Vec<f32> = Vec.with_capacity(n * n * n * 3u64)
+    let denom = (n - 1u64).to_f32()
+    for bi in 0..n {
+        let b = bi.to_f32() / denom
+        for gi in 0..n {
+            let gr = gi.to_f32() / denom
+            for ri in 0..n {
+                let r = ri.to_f32() / denom
+                let (res, _) = compiled.eval_pixel(bc_color.Vec3.new(r, gr, b), 0.5, 0.5, 1.0)
+                out.push(res.r)
+                out.push(res.g)
+                out.push(res.b)
+            }
+        }
+    }
+    out
+}
+
+priv fn graph_uses_power_window(g: bc_color.ColorNodeGraph) -> bool {
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i]
+        if n.enabled && !(n.window.shape is .None) { return true }
+    }
+    false
+}
+
+/// Fast Apple Metal GPU grading using a pre-baked cached 17^3 tetrahedral LUT (0 LUT bake cost on playback!).
+/// Falls back to exact CPU only for Power Windows or HSL Mask View.
+pub fn grade_frame_metal_cached(
+    src_rgba: [u8],
+    w: u64,
+    h: u64,
+    graph: bc_color.ColorNodeGraph,
+    cached_lut17: [f32],
+    opts: bc_color.GradeFrameOpts,
+    mut dst_rgba: Vec<u8>,
+) -> (bc_color.FrameStats, bool) needs { MetalSys } {
+    let total = w * h * 4u64
+    if dst_rgba.len() != total {
+        dst_rgba = Vec.filled<u8>(total, 255u8)
+    }
+
+    if has_metal() && !opts.show_mask && !graph_uses_power_window(graph) && w > 0u64 && h > 0u64 && cached_lut17.len() == 17u64 * 17u64 * 17u64 * 3u64 {
+        let hal: f32 = 0.0; let hal_thr: f32 = 0.72
+        let bloom: f32 = 0.0; let bloom_thr: f32 = 0.75
+        let sharp: f32 = 0.0; let detail: f32 = 0.0
+        let grain: f32 = 0.0; let vig: f32 = 0.0; let vig_s: f32 = 0.65
+        if !graph.bypass {
+            for i in 0..graph.nodes.len() {
+                let nd = graph.nodes[i]
+                if nd.enabled {
+                    if nd.film.halation > hal { hal = nd.film.halation; hal_thr = nd.film.halation_threshold }
+                    if nd.film.bloom > bloom { bloom = nd.film.bloom; bloom_thr = nd.film.bloom_threshold }
+                    sharp += nd.film.sharpen
+                    detail += nd.film.midtone_detail
+                    grain += nd.film.grain
+                    vig += nd.film.vignette
+                    if nd.film.vignette.abs() > 1e-4 { vig_s = nd.film.vignette_softness }
+                }
+            }
+        }
+        let flags: u32 = (if opts.wipe_enabled { 1u32 } else { 0u32 })
+            | (if opts.show_original { 2u32 } else { 0u32 })
+            | (if !graph.bypass { 4u32 } else { 0u32 })
+        let qc_u: u32 = match opts.qc_mode {
+            .Normal => 0u32
+            .FalseColor => 1u32
+            .Zebra => 2u32
+        }
+        let u = BcMetalGradeUniforms {
+            width: w.to_u32()
+            height: h.to_u32()
+            lut3d_size: 17u32
+            flags
+            qc_mode: qc_u
+            grain_seed: opts.frame_index + 1u32
+            wipe_x: opts.wipe_x
+            zebra_thr: opts.zebra_threshold
+            lut3d_intensity: 1.0
+            halation: hal
+            halation_thr: hal_thr
+            grain
+            vignette: vig
+            vignette_soft: vig_s
+            bloom
+            bloom_thr
+            sharpen: sharp
+            midtone_detail: detail
+        }
+        let ok = {
+            let dst_slice: [u8] = dst_rgba.slice_mut(0u64, total)
+            MetalSys.grade_rgba8(src_rgba, mut dst_slice, cached_lut17, u)
+        }
+        if ok != 0u32 {
+            let stats = quick_stats_rgba8(dst_rgba.view_of(), w, h)
+            return (stats, true)
+        }
+    }
+
+    let stats = bc_color.grade_frame_rgba8(src_rgba, w, h, graph, opts, mut dst_rgba)
+    (stats, false)
+}
+
+/// Grades an RGBA8 frame using Apple Metal GPU compute or exact pure-Blood CPU path (Power Windows, Mask View).
+pub fn grade_frame_metal_or_cpu(
+    src_rgba: [u8],
+    w: u64,
+    h: u64,
+    graph: bc_color.ColorNodeGraph,
+    opts: bc_color.GradeFrameOpts,
+    mut dst_rgba: Vec<u8>,
+) -> (bc_color.FrameStats, bool) needs { MetalSys } {
+    if has_metal() && !opts.show_mask && !graph_uses_power_window(graph) && w > 0u64 && h > 0u64 {
+        let lut = bake_graph_to_gpu_lut17(graph)
+        return grade_frame_metal_cached(src_rgba, w, h, graph, lut.view_of(), opts, mut dst_rgba)
+    }
+    let total = w * h * 4u64
+    if dst_rgba.len() != total { dst_rgba = Vec.filled<u8>(total, 255u8) }
+    let stats = bc_color.grade_frame_rgba8(src_rgba, w, h, graph, opts, mut dst_rgba)
+    (stats, false)
+}
+
+priv fn quick_stats_rgba8(rgba: [u8], w: u64, h: u64) -> bc_color.FrameStats {
+    let sx = std.num.max<u64>(w / 120u64, 1u64)
+    let sy = std.num.max<u64>(h / 68u64, 1u64)
+    let count: u64 = 0u64
+    let hi: u64 = 0u64
+    let lo: u64 = 0u64
+    let sum: f64 = 0.0
+    let y: u64 = 0u64
+    while y < h {
+        let x: u64 = 0u64
+        while x < w {
+            let o = (y * w + x) * 4u64
+            let r = rgba[o].to_f32() / 255.0
+            let g = rgba[o + 1u64].to_f32() / 255.0
+            let b = rgba[o + 2u64].to_f32() / 255.0
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            if r >= 0.99 || g >= 0.99 || b >= 0.99 { hi += 1u64 }
+            if lum <= 0.015 { lo += 1u64 }
+            sum += lum.to_f64()
+            count += 1u64
+            x += sx
+        }
+        y += sy
+    }
+    let inv = 100.0 / std.f64.max(count.to_f64(), 1.0)
+    bc_color.FrameStats {
+        clipped_high_pct: (hi.to_f64() * inv).to_f32()
+        crushed_low_pct: (lo.to_f64() * inv).to_f32()
+        avg_luma: (sum / std.f64.max(count.to_f64(), 1.0)).to_f32()
+    }
+}
+
+/// Decodes a local image (PNG/JPEG/WebP/TIFF/BMP) via Blood `pkg/image` resized to `w x h` RGBA8.
+pub fn decode_image_file_rgba8(path: str, w: u64, h: u64, mut out_rgba: Vec<u8>) -> bool needs { std.sys.Fs } {
+    let raw = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return false }
+    let img = try { image.decode(raw.view_of(), image.Caps.default())? } catch { _ => return false }
+    let resized = try { image.resample(img, w.to_u32(), h.to_u32(), .Lanczos)? } catch { _ => return false }
+    out_rgba.clear()
+    let src = resized.pixels.view_of()
+    for i in 0..src.len() { out_rgba.push(src[i]) }
+    out_rgba.len() == w * h * 4u64
+}
+
+priv fn find_demo_photo_path(scene_id: u32) -> Option<str> needs { std.sys.Fs } {
+    let idx = scene_id % 7u32
+    let cands: [str; 3] = [
+        "/Applications/BloodCut.app/Contents/Resources/demo/scene_${idx}.jpg"
+        "assets/demo/scene_${idx}.jpg"
+        "../../assets/demo/scene_${idx}.jpg"
+    ]
+    for i in 0..3u64 {
+        if (std.sys.Fs.exists(cands[i]) ?? false) { return .Some(cands[i].clone()) }
+    }
+    .None
+}
+
+pub fn decode_demo_or_synthetic_rgba8(scene_id: u32, t_sec: f32, w: u64, h: u64, mut out_rgba: Vec<u8>) needs { std.sys.Fs } {
+    if find_demo_photo_path(scene_id) is .Some(p) {
+        if decode_image_file_rgba8(p, w, h, mut out_rgba) { return }
+    }
+    render_synthetic_plate_rgba8(scene_id % 6u32, t_sec, w, h, mut out_rgba)
+}
+
+/// Live preview frame decoder (`mode`: 0=blocking exact, 1=async scrub/step exact, 2=live playback streaming).
+/// Returns: `2u8` = decoded into `out_rgba`; `1u8` = async decode in-flight (keep previous frame); `0u8` = offline/failed.
+pub fn decode_asset_frame_preview_rgba8(
+    asset: bc_timeline.MediaAsset,
+    local_time: bc_time.Time,
+    w: u64,
+    h: u64,
+    mode: u32,
+    mut out_rgba: Vec<u8>,
+) -> u8 needs { MetalSys, std.sys.Fs } {
+    let total = w * h * 4u64
+    if out_rgba.len() != total {
+        out_rgba = Vec.filled<u8>(total, 255u8)
+    }
+    if asset.solid_hex > 0u32 {
+        render_solid_or_bars_rgba8(asset.solid_hex, w, h, mut out_rgba)
+        return 2u8
+    }
+    if asset.offline {
+        let i: u64 = 0u64
+        while i < total {
+            out_rgba[i] = 16u8; out_rgba[i + 1u64] = 14u8; out_rgba[i + 2u64] = 14u8; out_rgba[i + 3u64] = 255u8
+            i += 4u64
+        }
+        return 0u8
+    }
+    match asset.kind {
+        .Video => {
+            if !asset.path.is_empty() {
+                let path_b: [u8] = asset.path
+                let ok = {
+                    let dst_s: [u8] = out_rgba.slice_mut(0u64, total)
+                    MetalSys.decode_frame_ex_rgba8(
+                        path_b, local_time.to_ms(), w.to_u32(), h.to_u32(), mode, mut dst_s,
+                    )
+                }
+                if ok != 0u32 { return 2u8 }
+                if mode != 0u32 { return 1u8 }
+                let i: u64 = 0u64
+                while i < total {
+                    out_rgba[i] = 16u8; out_rgba[i + 1u64] = 16u8; out_rgba[i + 2u64] = 18u8; out_rgba[i + 3u64] = 255u8
+                    i += 4u64
+                }
+                return 0u8
+            }
+            decode_demo_or_synthetic_rgba8(asset.synthetic_scene, local_time.to_secs_f64().to_f32(), w, h, mut out_rgba)
+            2u8
+        }
+        .Image => {
+            if !asset.path.is_empty() && decode_image_file_rgba8(asset.path, w, h, mut out_rgba) {
+                return 2u8
+            }
+            decode_demo_or_synthetic_rgba8(asset.synthetic_scene, 0.0, w, h, mut out_rgba)
+            2u8
+        }
+        _ => {
+            decode_demo_or_synthetic_rgba8(asset.synthetic_scene, local_time.to_secs_f64().to_f32(), w, h, mut out_rgba)
+            2u8
+        }
+    }
+}
+
+pub fn decode_asset_frame_rgba8(
+    asset: bc_timeline.MediaAsset,
+    local_time: bc_time.Time,
+    w: u64,
+    h: u64,
+    mut out_rgba: Vec<u8>,
+) -> bool needs { MetalSys, std.sys.Fs } {
+    decode_asset_frame_preview_rgba8(asset, local_time, w, h, 0u32, mut out_rgba) == 2u8
+}
+
+pub fn import_media_asset(path: str, id: u64) -> bc_timeline.MediaAsset needs { MetalSys, std.sys.Fs } {
+    let base = path_basename_no_ext(path)
+    let lower = to_lower_ascii(path)
+    if lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".webp") || lower.ends_with(".tif") || lower.ends_with(".tiff") {
+        let w: u64 = 1920u64; let h: u64 = 1080u64
+        let raw = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => [] }
+        if !raw.is_empty() {
+            if image.probe(raw.view_of(), image.Caps.default()) is .Some(info) {
+                w = info.w.to_u64(); h = info.h.to_u64()
+            }
+        }
+        return bc_timeline.MediaAsset {
+            id, name: base, path: path.clone(), kind: .Image
+            width: w, height: h, duration: bc_time.Time.from_ms(5000), has_audio: false
+        }
+    }
+    if lower.ends_with(".wav") || lower.ends_with(".mp3") || lower.ends_with(".m4a") || lower.ends_with(".flac") {
+        let probe = BcMediaProbe {}
+        let pb: [u8] = path
+        MetalSys.probe_video(pb, mut probe)
+        let dur_ms = if probe.duration_ms > 0 { probe.duration_ms } else { 10000 }
+        return bc_timeline.MediaAsset {
+            id, name: base, path: path.clone(), kind: .Audio
+            duration: bc_time.Time.from_ms(dur_ms), has_audio: true
+        }
+    }
+    let probe = BcMediaProbe {}
+    let pb: [u8] = path
+    MetalSys.probe_video(pb, mut probe)
+    let offline = probe.ok == 0u32 && !(std.sys.Fs.exists(path) ?? false)
+    let fps = if (probe.fps - 30.0).abs() < 0.5 { bc_time.FrameRate.fps_30() }
+              else if (probe.fps - 60.0).abs() < 0.5 { bc_time.FrameRate.fps_60() }
+              else if (probe.fps - 25.0).abs() < 0.5 { bc_time.FrameRate.fps_25() }
+              else { bc_time.FrameRate.fps_24() }
+    bc_timeline.MediaAsset {
+        id, name: base, path: path.clone(), kind: .Video
+        width: if probe.width > 0u32 { probe.width.to_u64() } else { 1920u64 }
+        height: if probe.height > 0u32 { probe.height.to_u64() } else { 1080u64 }
+        duration: bc_time.Time.from_ms(if probe.duration_ms > 100 { probe.duration_ms } else { 5000 })
+        fps
+        has_audio: probe.has_audio != 0u32
+        offline
+    }
+}
+
+priv fn path_basename_no_ext(path: str) -> str {
+    let raw: [u8] = path
+    let n = raw.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if raw[i] == '/' || raw[i] == '\\' { start = i + 1u64 }
+        i += 1u64
+    }
+    let end = n
+    let j = n
+    while j > start {
+        j -= 1u64
+        if raw[j] == '.' { end = j; break }
+    }
+    if end <= start { return "Clip" }
+    path[start..end].clone()
+}
+
+priv fn to_lower_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let raw: [u8] = s
+    for i in 0..raw.len() {
+        let b = raw[i]
+        out.push_byte(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b })
+    }
+    out.to_str() ?? s.clone()
+}
+
+/// Export preset matching BloodCut `Export.dc.html` 4 destination cards.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum ExportPreset {
+    YouTube16x9
+    Reels9x16
+    Instagram4x5
+    ProResMaster
+}
+
+pub fn ExportPreset.label(p: ExportPreset) -> str {
+    match p {
+        .YouTube16x9 => "YouTube"
+        .Reels9x16 => "Reels y TikTok"
+        .Instagram4x5 => "Feed de Instagram"
+        .ProResMaster => "Master"
+    }
+}
+
+pub fn ExportPreset.subtitle(p: ExportPreset) -> str {
+    match p {
+        .YouTube16x9 => "16:9, H.264"
+        .Reels9x16 => "9:16, H.264"
+        .Instagram4x5 => "4:5, H.264"
+        .ProResMaster => "16:9, ProRes 422 HQ"
+    }
+}
+
+pub fn ExportPreset.dimensions(p: ExportPreset, is_4k: bool) -> (u64, u64) {
+    let mul: u64 = if is_4k { 2u64 } else { 1u64 }
+    match p {
+        .YouTube16x9 | .ProResMaster => (1920u64 * mul, 1080u64 * mul)
+        .Reels9x16 => (1080u64 * mul, 1920u64 * mul)
+        .Instagram4x5 => (1080u64 * mul, 1350u64 * mul)
+    }
+}
+
+/// Exports the BloodCut project timeline to a real playable MP4/MOV via FFmpeg
+/// with full Metal GPU grading, artistic styles, person segmentation, multi-codec (`0=H.264, 1=H.265, 2=ProRes 422 HQ`),
+/// and subtitle modes (`0=Sin subtítulos, 1=Sobre la imagen, 2=En un archivo aparte .srt`).
+pub fn export_project_video_full(
+    proj: bc_timeline.Project,
+    out_path: str,
+    codec: u8,
+    sub_mode: u8,
+    width: u64,
+    height: u64,
+    max_seconds: f32,
+) -> Result<u64, str> needs { MetalSys, std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let ffmpeg_bin = if (std.sys.Fs.exists("/opt/homebrew/bin/ffmpeg") ?? false) {
+        "/opt/homebrew/bin/ffmpeg"
+    } else {
+        "ffmpeg"
+    }
+    let dur_s = std.f32.min(proj.duration().to_secs_f64().to_f32(), max_seconds)
+    let fps_i = proj.fps.nominal_fps()
+    let total_frames = std.num.max<u64>(std.f32.round(dur_s * fps_i.to_f32()).to_u64(), 1u64)
+
+    let raw_path = "${out_path}.bloodcut.raw"
+    let fd = try {
+        std.sys.Fs.open(raw_path, std.sys.OpenHow.Truncate)?
+    } catch {
+        std.sys.IoError { .. } => return .Err("No se pudo abrir el archivo temporal de render.")
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+
+    let raw_buf: Vec<u8> = Vec.filled<u8>(width * height * 4u64, 255u8)
+    let alt_buf: Vec<u8> = Vec.filled<u8>(width * height * 4u64, 255u8)
+    let comp_buf: Vec<u8> = Vec.filled<u8>(width * height * 4u64, 255u8)
+    let graded_buf: Vec<u8> = Vec.filled<u8>(width * height * 4u64, 255u8)
+    let alpha_buf: Vec<u8> = []
+    let fg_buf: Vec<u8> = []
+    let cat = load_ai_catalog()
+    let opts = bc_color.GradeFrameOpts {}
+
+    for fi in 0..total_frames {
+        let t = bc_time.Time.from_frames(fi.to_i64(), proj.fps)
+        let active_asset_opt: Option<bc_timeline.MediaAsset> = .None
+        let trans_opt = bc_timeline.active_transition_at(proj, t)
+        if trans_opt is .Some((prev_c, next_c, tkind, u)) {
+            let p_lt = t.sub(prev_c.range.start).add(prev_c.source_in)
+            let n_lt = t.sub(next_c.range.start).add(next_c.source_in)
+            let pa: Option<bc_timeline.MediaAsset> = .None
+            let na: Option<bc_timeline.MediaAsset> = .None
+            for ai in 0..proj.assets.len() {
+                if proj.assets[ai].id == prev_c.asset_id { pa = .Some(proj.assets[ai].clone()) }
+                if proj.assets[ai].id == next_c.asset_id { na = .Some(proj.assets[ai].clone()) }
+            }
+            if pa is .Some(a) { let _ = decode_asset_frame_rgba8(a, p_lt, width, height, mut raw_buf) }
+            else { render_synthetic_plate_rgba8(0u32, p_lt.to_secs_f64().to_f32(), width, height, mut raw_buf) }
+            if na is .Some(a) { let _ = decode_asset_frame_rgba8(a, n_lt, width, height, mut alt_buf) }
+            else { render_synthetic_plate_rgba8(1u32, n_lt.to_secs_f64().to_f32(), width, height, mut alt_buf) }
+            apply_transition_with_catalog_rgba8(raw_buf.view_of(), alt_buf.view_of(), width, height, tkind, u, cat.transitions.view_of(), mut comp_buf)
+            let gr = if u < 0.5 { prev_c.grade.clone() } else { next_c.grade.clone() }
+            let frame_opts = bc_color.GradeFrameOpts { frame_index: fi.to_u32(), ..opts }
+            let (_, _) = grade_frame_metal_or_cpu(comp_buf.view_of(), width, height, gr, frame_opts, mut graded_buf)
+        } else if bc_timeline.active_video_clip_at(proj, t) is .Some(clip) {
+            let local_t = t.sub(clip.range.start).add(clip.source_in)
+            for ai in 0..proj.assets.len() {
+                if proj.assets[ai].id == clip.asset_id { active_asset_opt = .Some(proj.assets[ai].clone()); break }
+            }
+            if active_asset_opt is .Some(asset) {
+                let _ = decode_asset_frame_rgba8(asset, local_t, width, height, mut raw_buf)
+            } else {
+                render_synthetic_plate_rgba8(0u32, local_t.to_secs_f64().to_f32(), width, height, mut raw_buf)
+            }
+            let anim = bc_timeline.eval_clip_animations_with_catalog(clip, t, cat.animations.view_of())
+            composite_animated_rgba8(raw_buf.view_of(), width, height, clip.transform, anim, true, mut comp_buf)
+            let title_opt = bc_timeline.active_title_at(proj, t)
+            let want_behind = if title_opt is .Some(tc) { tc.title.behind_person } else { false }
+            let have_fg = false
+            if clip.transform.bg_mode > 0u8 || want_behind {
+                if extract_person_alpha_mask(active_asset_opt, comp_buf.view_of(), width, height, mut alpha_buf) {
+                    apply_person_bg_and_cutout(mut comp_buf, alpha_buf.view_of(), width, height, clip.transform.bg_mode, clip.transform.bg_color, want_behind, mut fg_buf)
+                    have_fg = want_behind
+                }
+            }
+            if clip.transform.art_style > 0u8 {
+                apply_artistic_style_with_catalog_rgba8(mut comp_buf, width, height, clip.transform.art_style, clip.transform.art_intensity, cat.styles.view_of())
+            }
+            apply_capcut_ai_fx_rgba8(mut comp_buf, alpha_buf.view_of(), width, height, clip.transform, fi.to_u32())
+            if clip.transform.video_fx_id > 0u8 {
+                apply_video_effect_rgba8(mut comp_buf, width, height, clip.transform.video_fx_id, clip.transform.video_fx_intensity, fi.to_u32())
+            }
+            let frame_opts = bc_color.GradeFrameOpts { frame_index: fi.to_u32(), ..opts }
+            let (_, _) = grade_frame_metal_or_cpu(comp_buf.view_of(), width, height, clip.grade, frame_opts, mut graded_buf)
+            if title_opt is .Some(tc) {
+                let _ = render_title_coretext_rgba8(tc.title, tc.transform.opacity, width, height, false, mut graded_buf)
+                if have_fg && alpha_buf.len() == width * height {
+                    for pi in 0..(width * height) {
+                        let a = alpha_buf[pi].to_f32() / 255.0
+                        if a > 0.01 {
+                            let o = pi * 4u64; let inv = 1.0 - a
+                            graded_buf[o] = std.f32.round(fg_buf[o].to_f32() * a + graded_buf[o].to_f32() * inv).to_u8()
+                            graded_buf[o + 1u64] = std.f32.round(fg_buf[o + 1u64].to_f32() * a + graded_buf[o + 1u64].to_f32() * inv).to_u8()
+                            graded_buf[o + 2u64] = std.f32.round(fg_buf[o + 2u64].to_f32() * a + graded_buf[o + 2u64].to_f32() * inv).to_u8()
+                        }
+                    }
+                }
+            }
+        } else {
+            for k in 0..(width * height) {
+                let o = k * 4u64
+                graded_buf[o] = 10u8; graded_buf[o + 1u64] = 10u8; graded_buf[o + 2u64] = 10u8; graded_buf[o + 3u64] = 255u8
+            }
+        }
+        let ok_w = try { std.sys.Fs.write_all(fd, graded_buf.view_of())?; true } catch { std.sys.IoError { .. } => false }
+        if !ok_w { return .Err("No se pudo escribir el fotograma al buffer de exportación.") }
+    }
+
+    // Write sidecar .srt if requested (`sub_mode == 2`) or temp .srt for burn-in (`sub_mode == 1`)
+    let srt_sidecar = "${out_path}.srt"
+    if sub_mode == 2u8 && !proj.subtitles.is_empty() {
+        let _ = try { std.sys.write_text(srt_sidecar, format_cues_to_srt(proj.subtitles.view_of()))? } catch { _ => () }
+    }
+
+    let cmd = std.sys.command(ffmpeg_bin)
+    std.sys.arg(mut cmd, "-y")
+    std.sys.arg(mut cmd, "-f"); std.sys.arg(mut cmd, "rawvideo")
+    std.sys.arg(mut cmd, "-pix_fmt"); std.sys.arg(mut cmd, "rgba")
+    std.sys.arg(mut cmd, "-s"); std.sys.arg(mut cmd, "${width}x${height}")
+    std.sys.arg(mut cmd, "-r"); std.sys.arg(mut cmd, "${fps_i}")
+    std.sys.arg(mut cmd, "-i"); std.sys.arg(mut cmd, raw_path)
+
+    let temp_burn_srt = "${out_path}.burn.srt"
+    if sub_mode == 1u8 && !proj.subtitles.is_empty() {
+        let ok_srt = try { std.sys.write_text(temp_burn_srt, format_cues_to_srt(proj.subtitles.view_of()))?; true } catch { _ => false }
+        if ok_srt {
+            std.sys.arg(mut cmd, "-vf"); std.sys.arg(mut cmd, "subtitles=${temp_burn_srt}")
+        }
+    }
+
+    match codec {
+        2u8 => {
+            std.sys.arg(mut cmd, "-c:v"); std.sys.arg(mut cmd, "prores_ks")
+            std.sys.arg(mut cmd, "-profile:v"); std.sys.arg(mut cmd, "3")
+            std.sys.arg(mut cmd, "-pix_fmt"); std.sys.arg(mut cmd, "yuv422p10le")
+        }
+        1u8 => {
+            std.sys.arg(mut cmd, "-c:v"); std.sys.arg(mut cmd, "libx265")
+            std.sys.arg(mut cmd, "-crf"); std.sys.arg(mut cmd, "20")
+            std.sys.arg(mut cmd, "-pix_fmt"); std.sys.arg(mut cmd, "yuv420p")
+            std.sys.arg(mut cmd, "-tag:v"); std.sys.arg(mut cmd, "hvc1")
+            std.sys.arg(mut cmd, "-movflags"); std.sys.arg(mut cmd, "+faststart")
+        }
+        _ => {
+            std.sys.arg(mut cmd, "-c:v"); std.sys.arg(mut cmd, "libx264")
+            std.sys.arg(mut cmd, "-crf"); std.sys.arg(mut cmd, "18")
+            std.sys.arg(mut cmd, "-pix_fmt"); std.sys.arg(mut cmd, "yuv420p")
+            std.sys.arg(mut cmd, "-movflags"); std.sys.arg(mut cmd, "+faststart")
+        }
+    }
+    std.sys.arg(mut cmd, out_path)
+    cmd.stderr = std.sys.Stream.Capture
+    cmd.stdout = std.sys.Stream.Null
+
+    let enc_res: Result<u64, str> = try {
+        let _ = std.sys.Process.run(cmd)?
+        .Ok(total_frames)
+    } catch {
+        std.sys.IoError { .. } => .Err("No se encontró ffmpeg para codificar el video.")
+        std.sys.Nonzero { .. } => .Err("ffmpeg rechazó los parámetros de salida.")
+    }
+    try { std.sys.Fs.remove(raw_path)? } catch { std.sys.IoError { .. } => {} }
+    if sub_mode == 1u8 {
+        try { std.sys.Fs.remove(temp_burn_srt)? } catch { std.sys.IoError { .. } => {} }
+    }
+    enc_res
+}
+
+/// Legacy signature preserved cleanly for CLI & existing tests.
+pub fn export_project_video(
+    proj: bc_timeline.Project,
+    out_path: str,
+    preset: ExportPreset,
+    width: u64,
+    height: u64,
+    max_seconds: f32,
+) -> Result<u64, str> needs { MetalSys, std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let codec: u8 = if preset is .ProResMaster { 2u8 } else { 0u8 }
+    export_project_video_full(proj, out_path, codec, 0u8, width, height, max_seconds)
+}

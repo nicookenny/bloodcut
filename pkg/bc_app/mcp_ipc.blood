@@ -1,0 +1,1104 @@
+/// BloodCut Real-Time Live MCP IPC Engine (`~/.bloodcut/ipc/`):
+/// Polled every frame (~16 ms) inside the live macOS `BloodCut.app` Metal+CoreAudio loop
+/// so ANY AI agent (via `mcp/bloodcut-mcp.mjs`) can control 100% of BloodCut in real time:
+/// projects, media import, timeline cuts/moves/trims, AI Vision background, 7 artistic shaders,
+/// 62 animations, Whisper subtitles & text-based cutting, full 5-node DaVinci color grading,
+/// 4-band EQ & audio mixing, live mic recording, export, and live PNG viewport inspection!
+namespace bc_app
+
+@derive(Eq, Show, std.Json)
+pub struct McpCommand {
+    pub action: str = "get_state"
+    pub id: u64 = 0u64
+    pub id2: u64 = 0u64
+    pub idx: u64 = 0u64
+    pub name: str = ""
+    pub text: str = ""
+    pub path: str = ""
+    pub mode: str = ""
+    pub start_ms: i64 = 0
+    pub end_ms: i64 = 0
+    pub dur_ms: i64 = 0
+    pub value: f32 = 0.0
+    pub v2: f32 = 0.0
+    pub v3: f32 = 0.0
+    pub v4: f32 = 0.0
+    pub flag: bool = false
+    pub flag2: bool = false
+    pub int_val: i64 = 0
+    pub hex: u32 = 0u32
+}
+
+@derive(Eq, Show, std.Json)
+pub struct McpReply {
+    pub ok: bool = true
+    pub action: str = ""
+    pub message: str = ""
+    pub screen: str = ""
+    pub workspace: str = ""
+    pub theme: str = ""
+    pub project_name: str = ""
+    pub project_id: str = ""
+    pub aspect: str = ""
+    pub fps: u64 = 24u64
+    pub playhead_ms: i64 = 0
+    pub duration_ms: i64 = 0
+    pub playing: bool = false
+    pub selected_clip_id: u64 = 0u64
+    pub selected_clip_ids: Vec<u64> = []
+    pub lufs: f32 = -16.3
+    pub clipped_high_pct: f32 = 0.0
+    pub avg_luma: f32 = 0.0
+    pub screenshot_path: str = ""
+    pub data_json: str = ""
+}
+
+pub fn mcp_ipc_root() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    "${home}/.bloodcut/ipc"
+}
+
+pub fn ensure_mcp_ipc_dirs() needs { std.sys.Fs, std.sys.Env } {
+    let root = mcp_ipc_root()
+    let _ = try { std.sys.Fs.make_dir_all("${root}/req")? } catch { _ => () }
+    let _ = try { std.sys.Fs.make_dir_all("${root}/res")? } catch { _ => () }
+}
+
+pub fn write_mcp_heartbeat(s: AppState) needs { std.sys.Fs, std.sys.Env } {
+    let root = mcp_ipc_root()
+    let hb = build_reply(s, "heartbeat", true, "BloodCut live", "", "")
+    let txt = std.json.encode(hb)
+    let _ = try { std.sys.write_text("${root}/heartbeat.json", txt)? } catch { _ => () }
+}
+
+priv fn screen_str(sc: AppScreen) -> str {
+    match sc { .Projects => "projects", .Editor => "editor", .Export => "export" }
+}
+
+priv fn ws_str(w: Workspace) -> str {
+    match w { .Edit => "edit", .Color => "color", .Audio => "audio" }
+}
+
+priv fn theme_str(t: ThemeMode) -> str {
+    match t { .Obsidian => "obsidian", .DraftingStock => "drafting_stock" }
+}
+
+priv fn build_reply(s: AppState, action: str, ok: bool, msg: str, shot: str, data_json: str) -> McpReply {
+    let sel_id: u64 = if s.proj.selected_clip_id is .Some(cid) { cid } else { 0u64 }
+    McpReply {
+        ok
+        action: action.clone()
+        message: msg.clone()
+        screen: screen_str(s.screen)
+        workspace: ws_str(s.workspace)
+        theme: theme_str(s.theme)
+        project_name: s.proj.name.clone()
+        project_id: s.active_project_id.clone()
+        aspect: s.proj.aspect.label()
+        fps: s.proj.fps.nominal_fps()
+        playhead_ms: s.proj.playhead.to_ms()
+        duration_ms: s.proj.duration().to_ms()
+        playing: s.playing
+        selected_clip_id: sel_id
+        selected_clip_ids: selected_ids_list(s)
+        lufs: bc_timeline.estimate_integrated_lufs(s.proj) + s.proj.master_gain_db
+        clipped_high_pct: s.frame_stats.clipped_high_pct
+        avg_luma: s.frame_stats.avg_luma
+        screenshot_path: shot.clone()
+        data_json: data_json.clone()
+    }
+}
+
+priv fn parse_blend_str(m: str) -> bc_color.BlendMode {
+    if m == "multiply" { .Multiply }
+    else if m == "screen" { .Screen }
+    else if m == "overlay" { .Overlay }
+    else if m == "soft_light" { .SoftLight }
+    else if m == "hard_light" { .HardLight }
+    else if m == "darken" { .Darken }
+    else if m == "lighten" { .Lighten }
+    else if m == "add" { .Add }
+    else if m == "difference" { .Difference }
+    else { .Normal }
+}
+
+priv fn parse_aspect_str(m: str) -> bc_timeline.AspectRatio {
+    if m == "9:16" { .R9x16 }
+    else if m == "4:5" { .R4x5 }
+    else if m == "1:1" { .R1x1 }
+    else if m == "2.39:1" || m == "2,39:1" { .R239x1 }
+    else { .R16x9 }
+}
+
+/// Executes one `McpCommand` directly on live `AppState`, updates Metal/CoreAudio state immediately,
+/// and returns a structured `McpReply`!
+pub fn execute_mcp_command(mut s: AppState, cmd: McpCommand) -> McpReply needs {
+    bc_media.MetalSys, std.sys.Fs, std.sys.Process, std.sys.Env, ui.desktop.Host
+} {
+    let dummy = ui.Cmds.new<Msg>()
+    let act = cmd.action.clone()
+    let ok = true
+    let msg = "OK"
+    let shot = ""
+    let data = ""
+
+    if act == "get_state" {
+        data = bc_timeline.project_to_json(s.proj)
+        msg = "Estado completo del proyecto."
+    } else if act == "list_projects" {
+        s.catalog = load_project_catalog()
+        let out = std.bytes.Bytes.with_capacity(512u64)
+        out.push_str("[")
+        for i in 0..s.catalog.len() {
+            if i > 0u64 { out.push_str(",") }
+            let e = s.catalog[i]
+            out.push_str("{\"idx\":${i},\"id\":\"${e.id}\",\"name\":\"${e.name}\",\"aspect\":\"${e.aspect.label()}\",\"duration_ms\":${e.duration_ms},\"clips\":${e.clip_count}}")
+        }
+        out.push_str("]")
+        data = out.to_str() ?? "[]"
+        msg = "${s.catalog.len()} proyectos en catálogo."
+    } else if act == "capture_viewport" {
+        let prev_async = s.interactive_async_decode
+        s.interactive_async_decode = false
+        recompute_frame_and_scopes(mut s)
+        s.interactive_async_decode = prev_async
+        let root = mcp_ipc_root()
+        let out_p = if cmd.path.is_empty() { "${root}/viewport_latest.png" } else { cmd.path.clone() }
+        let snap: Vec<u8> = []
+        render_flattened_snapshot_rgba8(s, mut snap)
+        ok = bc_media.save_rgba8_to_png(snap.view_of(), VP_W, VP_H, out_p)
+        shot = if ok { out_p } else { "" }
+        msg = if ok { "Vista actual capturada en ${shot}." } else { "Error al guardar captura PNG." }
+    } else if act == "create_project" {
+        s.proj_salt += 1u64
+        let nm = if cmd.name.is_empty() { "Proyecto MCP ${s.proj_salt}" } else { cmd.name.clone() }
+        let asp = parse_aspect_str(cmd.mode)
+        let fr = match cmd.int_val { 30 => bc_time.FrameRate.fps_30(), 60 => bc_time.FrameRate.fps_60(), _ => bc_time.FrameRate.fps_24() }
+        let (pid, proj) = create_and_save_project(nm, asp, fr, cmd.flag, cmd.flag2, false, s.proj_salt)
+        s.active_project_id = pid
+        s.export_name = proj.name.clone()
+        s.proj = move proj
+        s.history = bc_timeline.EditHistory.new()
+        s.catalog = load_project_catalog()
+        s.screen = .Editor; s.workspace = .Edit
+        recompute_frame_and_scopes(mut s); sync_audio_engine(s)
+        msg = "Proyecto creado: ${s.proj.name}."
+    } else if act == "open_project" {
+        s.catalog = load_project_catalog()
+        let target_ix = cmd.idx
+        if !cmd.name.is_empty() {
+            for i in 0..s.catalog.len() {
+                if s.catalog[i].name == cmd.name || s.catalog[i].id == cmd.name { target_ix = i; break }
+            }
+        }
+        if target_ix < s.catalog.len() {
+            update_state(mut s, .OpenProjectAt { idx: target_ix }, mut dummy)
+            msg = "Proyecto abierto: ${s.proj.name}."
+        } else { ok = false; msg = "Proyecto no encontrado." }
+    } else if act == "save_project" {
+        let out_p = if cmd.path.is_empty() { save_project_file(s.proj, s.active_project_id) } else {
+            let _ = try { std.sys.write_text(cmd.path, bc_timeline.project_to_json(s.proj))? } catch { _ => () }
+            cmd.path.clone()
+        }
+        s.catalog = load_project_catalog()
+        msg = "Proyecto guardado en ${out_p}."
+    } else if act == "set_screen" {
+        if cmd.mode == "projects" { update_state(mut s, .GoProjectsHub, mut dummy) }
+        else if cmd.mode == "export" { update_state(mut s, .OpenExportSheet, mut dummy) }
+        else { s.screen = .Editor; s.export_open = false; recompute_frame_and_scopes(mut s) }
+    } else if act == "set_workspace" {
+        s.screen = .Editor
+        let ws = if cmd.mode == "color" { Workspace.Color } else if cmd.mode == "audio" { Workspace.Audio } else { Workspace.Edit }
+        update_state(mut s, .SetWorkspace { ws }, mut dummy)
+    } else if act == "set_theme" {
+        let tm = if cmd.mode == "drafting_stock" || cmd.mode == "light" { ThemeMode.DraftingStock } else { ThemeMode.Obsidian }
+        update_state(mut s, .SetTheme { mode: tm }, mut dummy)
+    } else if act == "set_library_tab" {
+        let tab = if cmd.mode == "audio" { LibraryTab.Audio }
+                  else if cmd.mode == "text" { LibraryTab.Text }
+                  else if cmd.mode == "stickers" { LibraryTab.Stickers }
+                  else if cmd.mode == "captions" || cmd.mode == "subtitles" { LibraryTab.Captions }
+                  else if cmd.mode == "effects" { LibraryTab.Effects }
+                  else if cmd.mode == "templates" { LibraryTab.Templates }
+                  else { LibraryTab.Media }
+        update_state(mut s, .SetLibTab { tab }, mut dummy)
+        if cmd.int_val > 0 {
+            if tab is .Media { s.media_sub_tab = cmd.int_val.to_u8() }
+            if tab is .Captions { s.captions_sub_tab = cmd.int_val.to_u8() }
+            if tab is .Effects { s.effects_sub_tab = cmd.int_val.to_u8() }
+        }
+    } else if act == "set_inspector_tab" {
+        let tab = if cmd.mode == "audio" { EditInspectorTab.Audio }
+                  else if cmd.mode == "speed" { EditInspectorTab.Speed }
+                  else if cmd.mode == "animation" { EditInspectorTab.Animation }
+                  else if cmd.mode == "adjust" || cmd.mode == "color" { EditInspectorTab.Adjust }
+                  else if cmd.mode == "style" { EditInspectorTab.Style }
+                  else if cmd.mode == "text" { EditInspectorTab.Text }
+                  else if cmd.mode == "sticker" { EditInspectorTab.Sticker }
+                  else { EditInspectorTab.Video }
+        update_state(mut s, .SetEditTab { tab }, mut dummy)
+    } else if act == "set_aspect" {
+        s.proj.aspect = parse_aspect_str(cmd.mode)
+        recompute_frame_and_scopes(mut s)
+    } else if act == "open_modal" {
+        s.prefs_open = cmd.mode == "prefs"
+        s.new_proj_open = cmd.mode == "new_project"
+        s.record_modal_open = cmd.mode == "record"
+        s.cmd_palette_open = cmd.mode == "palette"
+        s.upd_modal_open = cmd.mode == "update"
+        if s.prefs_open { s.prefs_tab = std.num.min<u64>(cmd.idx, 5u64).to_u8() }
+    } else if act == "play" {
+        s.playing = true; prepare_active_v1_audio(mut s); sync_audio_engine(s)
+    } else if act == "pause" {
+        s.playing = false; sync_audio_engine(s)
+    } else if act == "toggle_play" {
+        update_state(mut s, .TogglePlay, mut dummy)
+    } else if act == "seek" {
+        update_state(mut s, .SeekMs { ms: cmd.start_ms }, mut dummy)
+    } else if act == "step_frame" {
+        update_state(mut s, .StepFrame { delta: cmd.int_val }, mut dummy)
+    } else if act == "set_zoom" {
+        if cmd.value <= 1.0 {
+            update_state(mut s, .ZoomFit, mut dummy)
+        } else {
+            update_state(mut s, .SetZoom { z: cmd.value }, mut dummy)
+        }
+    } else if act == "prev_cut" {
+        update_state(mut s, .PrevCut, mut dummy)
+    } else if act == "next_cut" {
+        update_state(mut s, .NextCut, mut dummy)
+    } else if act == "import_media" {
+        if cmd.path.is_empty() || !(std.sys.Fs.exists(cmd.path) ?? false) {
+            ok = false; msg = "Archivo no encontrado: ${cmd.path}"
+        } else {
+            let aid = s.proj.next_id; s.proj.next_id += 1u64
+            let asset = bc_media.import_media_asset(cmd.path, aid)
+            let nm = asset.name.clone()
+            if !(asset.kind is .Audio) && s.custom_thumbs.len() < 28u64 {
+                let th: Vec<u8> = []
+                if bc_media.decode_asset_frame_rgba8(asset, bc_time.Time.from_ms(400), THUMB_W, THUMB_H, mut th) && th.len() == THUMB_W * THUMB_H * 4u64 {
+                    s.custom_thumb_ids.push(aid); s.custom_thumbs.push(move th); s.custom_thumbs_dirty = true
+                }
+            }
+            if asset.has_audio {
+                let slot: u32 = if asset.kind is .Audio { 1u32 } else { 0u32 }
+                let _ = bc_media.audio_load_clip(slot, asset.path)
+            }
+            s.proj.assets.push(move asset)
+            let new_cid: u64 = 0u64
+            if !cmd.flag {
+                if bc_timeline.append_asset_to_timeline(mut s.proj, aid) is .Some(cid) {
+                    new_cid = cid
+                    s.selected_clip_ids = [cid]
+                    if bc_timeline.find_clip(s.proj, cid) is .Some(nc) {
+                        s.proj.playhead = nc.range.start.add(bc_time.Time.from_ms(300))
+                    }
+                }
+            }
+            recompute_frame_and_scopes(mut s); sync_audio_engine(s)
+            data = "{\"asset_id\":${aid},\"clip_id\":${new_cid},\"name\":\"${nm}\"}"
+            msg = "Importado: ${nm}."
+        }
+    } else if act == "add_solid_background" {
+        let nm = if cmd.name.is_empty() { "Fondo" } else { cmd.name.clone() }
+        let hx = if cmd.hex == 0u32 { 0x0a0a0bu32 } else { cmd.hex }
+        update_state(mut s, .AddSolidBackground { hex: hx, name: nm }, mut dummy)
+    } else if act == "generate_ai_shot" {
+        if !cmd.text.is_empty() { s.gen_prompt = cmd.text.clone() }
+        if cmd.int_val > 0 { s.gen_dur_sec = cmd.int_val.to_u8() }
+        update_state(mut s, .RunGenerateShot, mut dummy)
+        msg = s.notice_text.clone()
+    } else if act == "append_asset" {
+        update_state(mut s, .AppendAsset { asset_id: cmd.id }, mut dummy)
+    } else if act == "select_clip" {
+        if cmd.flag { update_state(mut s, .ToggleSelectClip { id: cmd.id }, mut dummy) }
+        else { update_state(mut s, .SelectClip { id: cmd.id }, mut dummy) }
+    } else if act == "select_all" {
+        update_state(mut s, .SelectAllClips, mut dummy)
+    } else if act == "deselect" {
+        update_state(mut s, .DeselectClip, mut dummy)
+    } else if act == "split_at_playhead" {
+        update_state(mut s, .SplitAtPlayhead, mut dummy)
+        msg = s.notice_text.clone()
+    } else if act == "split_clip" {
+        update_state(mut s, .BladeSplitClip { id: cmd.id, at_ms: cmd.start_ms }, mut dummy)
+    } else if act == "move_clip" {
+        s.history.push("Mover clip MCP", s.proj)
+        update_state(mut s, .MoveClip { id: cmd.id, start_ms: cmd.start_ms }, mut dummy)
+    } else if act == "trim_in" {
+        s.history.push("Recortar entrada MCP", s.proj)
+        update_state(mut s, .TrimClipIn { id: cmd.id, start_ms: cmd.start_ms }, mut dummy)
+    } else if act == "trim_out" {
+        s.history.push("Recortar salida MCP", s.proj)
+        update_state(mut s, .TrimClipOut { id: cmd.id, dur_ms: cmd.dur_ms }, mut dummy)
+    } else if act == "trim_left" {
+        update_state(mut s, .TrimLeftToPlayhead, mut dummy)
+    } else if act == "trim_right" {
+        update_state(mut s, .TrimRightToPlayhead, mut dummy)
+    } else if act == "delete_clip" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id); s.selected_clip_ids = [cmd.id] }
+        let old_rip = s.proj.ripple_enabled
+        if cmd.flag { s.proj.ripple_enabled = true }
+        update_state(mut s, .DeleteSelected, mut dummy)
+        s.proj.ripple_enabled = old_rip
+        msg = s.notice_text.clone()
+    } else if act == "duplicate_clip" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id); s.selected_clip_ids = [cmd.id] }
+        update_state(mut s, .DuplicateClip, mut dummy)
+    } else if act == "freeze_frame" {
+        update_state(mut s, .FreezeFrame, mut dummy)
+    } else if act == "toggle_reverse" {
+        update_state(mut s, .ToggleClipReversed, mut dummy)
+    } else if act == "toggle_disable" {
+        update_state(mut s, .ToggleClipDisabled, mut dummy)
+    } else if act == "extract_audio" {
+        update_state(mut s, .ExtractAudio, mut dummy)
+    } else if act == "create_compound" {
+        update_state(mut s, .CreateCompoundClip, mut dummy)
+    } else if act == "pack_gaps" {
+        update_state(mut s, .PackV1Gaps, mut dummy); msg = s.notice_text.clone()
+    } else if act == "add_adjustment_layer" {
+        update_state(mut s, .AddAdjustmentLayer, mut dummy)
+    } else if act == "split_scenes" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .SplitScenes, mut dummy); msg = s.notice_text.clone()
+    } else if act == "cycle_transition" {
+        let tid = if cmd.id > 0u64 { cmd.id } else if selected_or_active_clip(s) is .Some(c) { c.id } else { 0u64 }
+        if tid > 0u64 { update_state(mut s, .CycleTransition { id: tid }, mut dummy) }
+    } else if act == "add_marker" {
+        let lbl = if cmd.text.is_empty() { "Marcador MCP" } else { cmd.text.clone() }
+        s.history.push("Marcador MCP", s.proj)
+        bc_timeline.add_marker_at_playhead(mut s.proj, lbl)
+    } else if act == "set_cover_frame" {
+        if cmd.start_ms >= 0 { s.proj.cover_frame_ms = cmd.start_ms } else { update_state(mut s, .SetCoverFrameHere, mut dummy) }
+    } else if act == "set_guides" {
+        s.proj.show_guides = cmd.flag
+    } else if act == "set_keyframes_expanded" {
+        s.proj.keyframes_expanded = cmd.flag
+    } else if act == "toggle_scale_keyframe" {
+        update_state(mut s, .ToggleScaleKeyframe, mut dummy)
+    } else if act == "undo" {
+        update_state(mut s, .Undo, mut dummy); msg = s.notice_text.clone()
+    } else if act == "redo" {
+        update_state(mut s, .Redo, mut dummy); msg = s.notice_text.clone()
+    } else if act == "set_transform" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            s.history.push("Transformación MCP", s.proj)
+            let u = c
+            if cmd.value > 0.1 { u.transform.scale_pct = std.f32.clamp(cmd.value, 10.0, 400.0); u.transform.scale_y_pct = u.transform.scale_pct }
+            u.transform.pos_x = std.f32.clamp(cmd.v2, -960.0, 960.0)
+            u.transform.pos_y = std.f32.clamp(cmd.v3, -540.0, 540.0)
+            u.transform.rotation_deg = std.f32.clamp(cmd.v4, -180.0, 180.0)
+            let _ = bc_timeline.replace_clip(mut s.proj, move u)
+            recompute_frame_and_scopes(mut s)
+        }
+    } else if act == "set_opacity" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .SetOpacity { pct: cmd.value }, mut dummy)
+    } else if act == "set_crop" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c
+            u.transform.crop_l = std.f32.clamp(cmd.value, 0.0, 0.85)
+            u.transform.crop_t = std.f32.clamp(cmd.v2, 0.0, 0.85)
+            u.transform.crop_r = std.f32.clamp(if cmd.v3 > 0.05 { cmd.v3 } else { 1.0 }, u.transform.crop_l + 0.1, 1.0)
+            u.transform.crop_b = std.f32.clamp(if cmd.v4 > 0.05 { cmd.v4 } else { 1.0 }, u.transform.crop_t + 0.1, 1.0)
+            let _ = bc_timeline.replace_clip(mut s.proj, move u)
+            recompute_frame_and_scopes(mut s)
+        }
+    } else if act == "set_blend_mode" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c; u.transform.blend_mode = parse_blend_str(cmd.mode)
+            let _ = bc_timeline.replace_clip(mut s.proj, move u)
+            recompute_frame_and_scopes(mut s)
+        }
+    } else if act == "set_background_ai" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if cmd.hex > 0u32 { update_state(mut s, .SetClipBgColor { hex: cmd.hex }, mut dummy) }
+        update_state(mut s, .SetClipBgMode { mode: cmd.int_val.to_u8() }, mut dummy)
+    } else if act == "set_art_style" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .SetClipArtStyle { style: cmd.int_val.to_u8() }, mut dummy)
+        if cmd.value > 0.0 { update_state(mut s, .SetClipArtIntensity { v: cmd.value }, mut dummy) }
+    } else if act == "set_definition" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .SetClipDefinition { mode: cmd.int_val.to_u8() }, mut dummy)
+    } else if act == "set_stabilize" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .SetClipStabilizeMode { mode: cmd.int_val.to_u8() }, mut dummy)
+    } else if act == "set_quick_fx" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .ApplyQuickEffect { kind: cmd.int_val.to_u8() }, mut dummy)
+    } else if act == "set_animation" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        let grp = if cmd.mode == "out" { bc_timeline.AnimGroup.Out }
+                  else if cmd.mode == "combo" { bc_timeline.AnimGroup.Combo }
+                  else { bc_timeline.AnimGroup.In }
+        s.anim_group = grp
+        if cmd.dur_ms >= 100 { update_state(mut s, .SetClipAnimDuration { ms: cmd.dur_ms }, mut dummy) }
+        update_state(mut s, .SetClipAnimation { id: cmd.int_val.to_u8() }, mut dummy)
+    } else if act == "set_speed" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .SetSpeed { spd: if cmd.value > 0.05 { cmd.value } else { 1.0 } }, mut dummy)
+    } else if act == "set_speed_ramp" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c
+            u.speed_ramp_on = cmd.flag
+            if cmd.value > 0.05 { u.ramp_p0 = cmd.value }
+            if cmd.v2 > 0.05 { u.ramp_p1 = cmd.v2 }
+            if cmd.v3 > 0.05 { u.ramp_p2 = cmd.v3 }
+            if cmd.v4 > 0.05 { u.ramp_p3 = cmd.v4 }
+            let _ = bc_timeline.replace_clip(mut s.proj, move u)
+            recompute_frame_and_scopes(mut s)
+        }
+    } else if act == "auto_reframe_vertical" {
+        update_state(mut s, .AutoReframeVertical, mut dummy)
+    } else if act == "add_title" {
+        update_state(mut s, .AddTitleOverlay { preset: cmd.int_val.to_u8() }, mut dummy)
+        if !cmd.text.is_empty() { update_state(mut s, .SetTitleText { text: cmd.text.clone() }, mut dummy) }
+        if !cmd.name.is_empty() { update_state(mut s, .SetTitleFontFamily { family: cmd.name.clone() }, mut dummy) }
+        if cmd.hex > 0u32 { update_state(mut s, .SetTitleColor { hex: cmd.hex }, mut dummy) }
+        if cmd.flag { update_state(mut s, .ToggleTitleBehindPerson, mut dummy) }
+    } else if act == "edit_title" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) && (c.kind is .Title) {
+            let u = c
+            if !cmd.text.is_empty() { u.title.text = cmd.text.clone(); u.name = cmd.text.clone() }
+            if !cmd.name.is_empty() { u.title.font_family = cmd.name.clone() }
+            u.title.font_id = std.num.clamp<i64>(cmd.int_val, 0, 2).to_u8()
+            u.title.align = std.num.min<u64>(cmd.idx, 2u64).to_u8()
+            if cmd.hex > 0u32 { u.title.color_hex = cmd.hex }
+            u.title.behind_person = cmd.flag
+            let _ = bc_timeline.replace_clip(mut s.proj, move u)
+            recompute_frame_and_scopes(mut s)
+        }
+    } else if act == "add_sticker" {
+        let sid = std.num.clamp<i64>(cmd.int_val, 0, 11).to_u8()
+        if cmd.hex > 0u32 { s.sticker_color = cmd.hex }
+        update_state(mut s, .AddSticker { sticker_id: sid, name: sticker_name(sid) }, mut dummy)
+    } else if act == "generate_subtitles" {
+        if !cmd.mode.is_empty() { s.proj.subtitle_lang = cmd.mode.clone() }
+        update_state(mut s, .GenerateSubtitlesFromA1, mut dummy)
+        msg = s.notice_text.clone()
+        data = std.json.encode(s.proj.subtitles)
+    } else if act == "add_subtitle" {
+        let cid = s.proj.next_id; s.proj.next_id += 1u64
+        let sm = if cmd.start_ms >= 0 { cmd.start_ms } else { s.proj.playhead.to_ms() }
+        let em = if cmd.end_ms > sm { cmd.end_ms } else { sm + 3000 }
+        s.proj.subtitles.push(bc_timeline.SubtitleCue { id: cid, start_ms: sm, end_ms: em, text: cmd.text.clone() })
+        s.proj.captions_visible = true
+    } else if act == "import_srt" {
+        let txt = try { std.sys.Fs.read_text(cmd.path)? } catch { _ => "" }
+        let cues = bc_media.parse_srt_to_cues(txt)
+        if !cues.is_empty() {
+            s.proj.transcript = bc_media.cues_to_transcript_tokens(cues.view_of(), 0)
+            s.proj.subtitles = move cues; s.proj.captions_visible = true
+            msg = "${s.proj.subtitles.len()} subtítulos importados."
+        } else { ok = false; msg = "No se pudo leer .srt." }
+    } else if act == "export_srt" {
+        let srt = bc_media.format_cues_to_srt(s.proj.subtitles.view_of())
+        ok = try { std.sys.write_text(cmd.path, srt)?; true } catch { _ => false }
+        msg = if ok { "SRT exportado a ${cmd.path}." } else { "Error al exportar .srt." }
+    } else if act == "transcript_mark" {
+        if cmd.id > 0u64 {
+            for i in 0..s.proj.transcript.len() {
+                if s.proj.transcript[i].id == cmd.id { s.proj.transcript[i].struck = cmd.flag; break }
+            }
+        } else {
+            for i in 0..s.proj.transcript.len() {
+                if s.proj.transcript[i].is_silence { s.proj.transcript[i].struck = cmd.flag }
+            }
+        }
+    } else if act == "cut_marked_transcript" {
+        update_state(mut s, .CutMarkedTranscript, mut dummy); msg = s.notice_text.clone()
+    } else if act == "cut_all_silences" {
+        update_state(mut s, .CutAllSilencesNow, mut dummy); msg = s.notice_text.clone()
+    } else if act == "select_color_node" {
+        s.active_node_ix = std.num.min<u64>(cmd.idx, 4u64)
+    } else if act == "toggle_color_node" {
+        let g = active_color_graph(s)
+        let ix = std.num.min<u64>(cmd.idx, 4u64)
+        g.nodes[ix].enabled = cmd.flag
+        commit_active_graph(mut s, move g); recompute_frame_and_scopes(mut s)
+    } else if act == "reset_color_node" {
+        s.active_node_ix = std.num.min<u64>(cmd.idx, 4u64)
+        update_state(mut s, .ResetActiveNode, mut dummy)
+    } else if act == "set_primary_color" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        s.active_node_ix = 1u64
+        if cmd.mode == "exposure" { update_state(mut s, .SetExposure { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "contrast" { update_state(mut s, .SetContrast { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "pivot" { update_state(mut s, .SetPivot { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "temp" { update_state(mut s, .SetTemp { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "tint" { update_state(mut s, .SetTint { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "saturation" { update_state(mut s, .SetSaturation { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "color_boost" { update_state(mut s, .SetColorBoost { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "highlights" { update_state(mut s, .SetHighlights { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "shadows" { update_state(mut s, .SetShadows { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "lum_mix" { update_state(mut s, .SetLumMix { v: cmd.value }, mut dummy) }
+    } else if act == "set_color_wheel" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        s.active_node_ix = 1u64
+        let w = std.num.clamp<i64>(cmd.int_val, 0, 3).to_u8()
+        update_state(mut s, .DragWheel { which: w, x: cmd.value, y: cmd.v2 }, mut dummy)
+        if cmd.v3.abs() > 1e-4 { update_state(mut s, .SetWheelMaster { which: w, v: cmd.v3 }, mut dummy) }
+    } else if act == "apply_cst" {
+        update_state(mut s, .ApplyCstPreset { idx: cmd.int_val.to_u8() }, mut dummy)
+    } else if act == "set_hdr_zone" {
+        update_state(mut s, .SetHdrZoneExp { zone: cmd.int_val.to_u8(), stops: cmd.value }, mut dummy)
+    } else if act == "set_curve_point" {
+        s.curve_ch = std.num.clamp<i64>(cmd.int_val, 0, 8).to_u8()
+        update_state(mut s, .DragCurvePt { pt_ix: std.num.min<u64>(cmd.idx, 4u64), y: cmd.value }, mut dummy)
+    } else if act == "set_soft_clip" {
+        update_state(mut s, .SetSoftClip { which: cmd.int_val.to_u8(), v: cmd.value }, mut dummy)
+    } else if act == "set_hsl_band" {
+        s.hsl_band = std.num.min<u64>(cmd.idx, 7u64)
+        let g = active_color_graph(s)
+        let b = g.nodes[3].hsl8.band_at(s.hsl_band)
+        b.hue = cmd.value; b.sat = cmd.v2; b.lum = cmd.v3
+        g.nodes[3].hsl8.set_band(s.hsl_band, b)
+        g.nodes[3].hsl8.slice_density = cmd.v4
+        commit_active_graph(mut s, move g); recompute_frame_and_scopes(mut s)
+    } else if act == "set_qualifier" {
+        let g = active_color_graph(s)
+        g.nodes[3].qualifier.enabled = cmd.flag
+        g.nodes[3].qualifier.invert = cmd.flag2
+        if cmd.value > 0.0 { g.nodes[3].qualifier.hue_center = cmd.value }
+        if cmd.v2 > 0.0 { g.nodes[3].qualifier.hue_width = cmd.v2 }
+        if cmd.v3 >= 0.0 { g.nodes[3].qualifier.sat_low = cmd.v3 }
+        if cmd.v4 >= 0.0 { g.nodes[3].qualifier.lum_low = cmd.v4 }
+        commit_active_graph(mut s, move g); recompute_frame_and_scopes(mut s)
+    } else if act == "set_hsl_mask_view" {
+        s.hsl_mask_view = cmd.flag; recompute_frame_and_scopes(mut s)
+    } else if act == "set_power_window" {
+        let sh = if cmd.mode == "circle" { bc_color.WindowShape.Circle }
+                 else if cmd.mode == "rect" { bc_color.WindowShape.LinearRect }
+                 else if cmd.mode == "gradient" { bc_color.WindowShape.Gradient }
+                 else { bc_color.WindowShape.None }
+        let g = active_color_graph(s)
+        g.nodes[3].window.shape = sh
+        if cmd.value > 0.01 { g.nodes[3].window.cx = std.f32.clamp(cmd.value, 0.05, 0.95) }
+        if cmd.v2 > 0.01 { g.nodes[3].window.cy = std.f32.clamp(cmd.v2, 0.05, 0.95) }
+        if cmd.v3 > 0.01 { g.nodes[3].window.softness = std.f32.clamp(cmd.v3, 0.02, 0.60) }
+        g.nodes[3].window.invert = cmd.flag
+        commit_active_graph(mut s, move g); recompute_frame_and_scopes(mut s)
+    } else if act == "apply_look" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .ApplyLookPreset { idx: cmd.int_val.to_u8() }, mut dummy)
+    } else if act == "set_film_fx" {
+        if cmd.mode == "stock_blend" { update_state(mut s, .SetStockBlend { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "halation" { update_state(mut s, .SetHalation { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "bloom" { update_state(mut s, .SetBloom { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "grain" { update_state(mut s, .SetGrain { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "vignette" { update_state(mut s, .SetVignette { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "sharpen" { update_state(mut s, .SetSharpen { v: cmd.value }, mut dummy) }
+        else if cmd.mode == "midtone_detail" { update_state(mut s, .SetMidtoneDetail { v: cmd.value }, mut dummy) }
+    } else if act == "auto_color" {
+        update_state(mut s, .RunAutoColor, mut dummy); msg = s.notice_text.clone()
+    } else if act == "color_match" {
+        update_state(mut s, .RunColorMatch { ref_clip_id: cmd.id }, mut dummy); msg = s.notice_text.clone()
+    } else if act == "apply_color_to_all" {
+        update_state(mut s, .ApplyColorToAll, mut dummy); msg = s.notice_text.clone()
+    } else if act == "load_cube_lut" {
+        let txt = try { std.sys.Fs.read_text(cmd.path)? } catch { _ => "" }
+        if !txt.is_empty() {
+            let g = active_color_graph(s)
+            g.nodes[4].lut_name = cmd.path.clone()
+            g.nodes[4].lut_cube_text = txt
+            g.nodes[4].lut_intensity = if cmd.value > 0.01 { std.f32.clamp(cmd.value, 0.0, 1.0) } else { 1.0 }
+            commit_active_graph(mut s, move g); recompute_frame_and_scopes(mut s)
+            msg = "LUT .cube aplicada."
+        } else { ok = false; msg = "No se pudo leer .cube en ${cmd.path}." }
+    } else if act == "export_cube_lut" {
+        let g = active_color_graph(s)
+        let cube = g.bake_cube_lut(33u64, s.proj.name)
+        ok = try { std.sys.write_text(cmd.path, cube)?; true } catch { _ => false }
+        msg = if ok { "LUT 33³ exportada a ${cmd.path}." } else { "Error al guardar LUT." }
+    } else if act == "set_color_viewer" {
+        s.wipe_enabled = cmd.flag
+        if cmd.value > 0.01 { s.wipe_x = std.f32.clamp(cmd.value, 0.04, 0.96) }
+        s.show_original = cmd.flag2
+        if cmd.mode == "false_color" { s.qc_mode = .FalseColor }
+        else if cmd.mode == "zebra" { s.qc_mode = .Zebra }
+        else if cmd.mode == "normal" { s.qc_mode = .Normal }
+        recompute_frame_and_scopes(mut s)
+    } else if act == "set_track_gain" {
+        if cmd.idx >= 99u64 { update_state(mut s, .SetMasterGain { db: cmd.value }, mut dummy) }
+        else { update_state(mut s, .SetTrackGain { track_ix: cmd.idx, db: cmd.value }, mut dummy) }
+    } else if act == "set_track_mute_solo" {
+        if cmd.idx < s.proj.tracks.audio.len() {
+            s.proj.tracks.audio[cmd.idx].muted = cmd.flag
+            s.proj.tracks.audio[cmd.idx].solo = cmd.flag2
+            sync_audio_engine(s)
+        }
+    } else if act == "set_eq_band" {
+        update_state(mut s, .SetEqBand { band: cmd.int_val.to_u8(), db: cmd.value }, mut dummy)
+    } else if act == "set_eq_preset" {
+        update_state(mut s, .SetEqPresetIdx { idx: cmd.int_val.to_u8() }, mut dummy)
+    } else if act == "set_voice_dsp" {
+        if !s.proj.tracks.audio.is_empty() && !s.proj.tracks.audio[0].clips.is_empty() {
+            s.proj.tracks.audio[0].clips[0].audio.isolate_voice = std.f32.clamp(cmd.value, 0.0, 1.0)
+            s.proj.tracks.audio[0].clips[0].audio.remove_echo = std.f32.clamp(cmd.v2, 0.0, 1.0)
+            s.proj.tracks.audio[0].clips[0].audio.de_ess = std.f32.clamp(cmd.v3, 0.0, 1.0)
+            s.proj.tracks.audio[0].clips[0].audio.leveler = std.f32.clamp(cmd.v4, 0.0, 1.0)
+            sync_audio_engine(s)
+        }
+    } else if act == "set_voice_pan" {
+        update_state(mut s, .SetVoicePan { v: cmd.value }, mut dummy)
+    } else if act == "clean_voice" {
+        update_state(mut s, .CleanVoicePreset, mut dummy); msg = s.notice_text.clone()
+    } else if act == "set_auto_duck" {
+        s.auto_duck = cmd.flag; sync_audio_engine(s)
+    } else if act == "normalize_lufs" {
+        if cmd.value < -5.0 { s.proj.target_lufs = cmd.value }
+        update_state(mut s, .NormalizeLufs, mut dummy); msg = s.notice_text.clone()
+    } else if act == "detect_beats" {
+        update_state(mut s, .DetectMusicBeats, mut dummy); msg = s.notice_text.clone()
+    } else if act == "record_voice_start" {
+        update_state(mut s, .StartVoiceRecording, mut dummy); msg = s.notice_text.clone()
+    } else if act == "record_voice_stop" {
+        update_state(mut s, .StopVoiceRecording, mut dummy); msg = s.notice_text.clone()
+    } else if act == "export_video" {
+        let preset = if cmd.mode == "reels" { bc_media.ExportPreset.Reels9x16 }
+                     else if cmd.mode == "instagram" { bc_media.ExportPreset.Instagram4x5 }
+                     else if cmd.mode == "master" { bc_media.ExportPreset.ProResMaster }
+                     else { bc_media.ExportPreset.YouTube16x9 }
+        let (ew, eh) = preset.dimensions(cmd.flag)
+        let max_s = if cmd.value > 0.1 { cmd.value } else { 4.0 }
+        let out_p = if cmd.path.is_empty() { "/tmp/bloodcut_mcp_export.mp4" } else { cmd.path.clone() }
+        match bc_media.export_project_video_full(s.proj, out_p, cmd.int_val.to_u8(), cmd.idx.to_u8(), ew, eh, max_s) {
+            .Ok(frames) => { msg = "Video exportado (${frames} cuadros) a ${out_p}." }
+            .Err(err) => { ok = false; msg = err }
+        }
+    } else if act == "export_capcut" {
+        let json = bc_timeline.export_capcut_draft_json(s.proj)
+        let out_p = if cmd.path.is_empty() { "/tmp/draft_content.json" } else { cmd.path.clone() }
+        ok = try { std.sys.write_text(out_p, json)?; true } catch { _ => false }
+        msg = if ok { "Borrador CapCut guardado en ${out_p}." } else { "Error al guardar borrador CapCut." }
+    } else if act == "run_palette_action" {
+        update_state(mut s, .RunPaletteAction { id: cmd.int_val.to_u8() }, mut dummy)
+        msg = s.notice_text.clone()
+    // --- Complete macOS System Font Catalog (CoreText) ---
+    } else if act == "list_system_fonts" {
+        if s.system_fonts.is_empty() { s.system_fonts = bc_media.system_font_families() }
+        let matched: Vec<str> = []
+        for fi in 0..s.system_fonts.len() {
+            let f = s.system_fonts[fi]
+            if cmd.text.is_empty() || contains_ci(f, cmd.text) { matched.push(f.clone()) }
+        }
+        data = std.json.encode(matched)
+        msg = "${matched.len()} fuentes del sistema disponibles (total Mac: ${s.system_fonts.len()})."
+    } else if act == "set_title_font_family" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        else if !s.proj.tracks.titles.is_empty() && !s.proj.tracks.titles[0].clips.is_empty() {
+            if !(selected_or_active_clip(s) is .Some(c) && (c.kind is .Title)) {
+                s.proj.selected_clip_id = .Some(s.proj.tracks.titles[0].clips[0].id)
+            }
+        }
+        update_state(mut s, .SetTitleFontFamily { family: cmd.name.clone() }, mut dummy)
+        msg = s.notice_text.clone()
+    // --- Persistent Programmable AI Catalog (Animations, Transitions, Styles, Effects) ---
+    } else if act == "catalog_list" {
+        data = bc_timeline.ai_catalog_to_json(s.ai_catalog)
+        msg = "Catálogo IA: ${s.ai_catalog.animations.len()} animaciones, ${s.ai_catalog.transitions.len()} transiciones, ${s.ai_catalog.styles.len()} estilos, ${s.ai_catalog.effects.len()} efectos."
+    } else if act == "catalog_create_animation" {
+        let nid = bc_timeline.next_custom_anim_id(s.ai_catalog)
+        let grp = if cmd.mode == "out" { bc_timeline.AnimGroup.Out }
+                  else if cmd.mode == "combo" { bc_timeline.AnimGroup.Combo }
+                  else { bc_timeline.AnimGroup.In }
+        let def = try {
+            let parsed = std.json.decode<bc_timeline.CustomAnimDef>(cmd.text)?
+            parsed.id = nid
+            if !cmd.name.is_empty() { parsed.name = cmd.name.clone() }
+            if parsed.created_by.is_empty() { parsed.created_by = "Agente MCP" }
+            parsed
+        } catch {
+            _ => {
+                let d = bc_timeline.synthesize_anim_from_prompt(cmd.text, cmd.name, grp, nid)
+                d.created_by = "Agente MCP"
+                d
+            }
+        }
+        let saved_json = std.json.encode(def)
+        let saved_grp = def.group
+        let saved_name = def.name.clone()
+        s.ai_catalog.animations.push(move def)
+        let _ = bc_media.save_ai_catalog(s.ai_catalog)
+        if cmd.flag {
+            if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+            if selected_or_active_clip(s) is .Some(c) {
+                let u = c
+                match saved_grp { .In => u.anim_in = nid, .Out => u.anim_out = nid, .Combo => u.anim_combo = nid }
+                let _ = bc_timeline.replace_clip(mut s.proj, move u)
+                recompute_frame_and_scopes(mut s)
+            }
+        }
+        data = saved_json
+        msg = "Animación \"${saved_name}\" (ID ${nid}) creada y guardada en catálogo."
+    } else if act == "catalog_create_transition" {
+        let nid = bc_timeline.next_custom_trans_id(s.ai_catalog)
+        let def = try {
+            let parsed = std.json.decode<bc_timeline.CustomTransDef>(cmd.text)?
+            parsed.id = nid
+            if !cmd.name.is_empty() { parsed.name = cmd.name.clone() }
+            if parsed.created_by.is_empty() { parsed.created_by = "Agente MCP" }
+            parsed
+        } catch {
+            _ => {
+                let d = bc_timeline.synthesize_transition_from_prompt(cmd.text, cmd.name, nid)
+                d.created_by = "Agente MCP"
+                d
+            }
+        }
+        let saved_json = std.json.encode(def)
+        let saved_name = def.name.clone()
+        let dms = def.default_ms
+        s.ai_catalog.transitions.push(move def)
+        let _ = bc_media.save_ai_catalog(s.ai_catalog)
+        if cmd.flag {
+            if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+            if selected_or_active_clip(s) is .Some(c) {
+                let u = c; u.transition_in = nid; u.transition_ms = dms
+                let _ = bc_timeline.replace_clip(mut s.proj, move u)
+                recompute_frame_and_scopes(mut s)
+            }
+        }
+        data = saved_json
+        msg = "Transición \"${saved_name}\" (ID ${nid}) creada y guardada en catálogo."
+    } else if act == "catalog_create_style" {
+        let nid = bc_timeline.next_custom_style_id(s.ai_catalog)
+        let def = try {
+            let parsed = std.json.decode<bc_timeline.CustomStyleDef>(cmd.text)?
+            parsed.id = nid
+            if !cmd.name.is_empty() { parsed.name = cmd.name.clone() }
+            if parsed.created_by.is_empty() { parsed.created_by = "Agente MCP" }
+            parsed
+        } catch {
+            _ => {
+                let d = bc_timeline.synthesize_style_from_prompt(cmd.text, cmd.name, nid)
+                d.created_by = "Agente MCP"
+                d
+            }
+        }
+        let saved_json = std.json.encode(def)
+        let saved_name = def.name.clone()
+        s.ai_catalog.styles.push(move def)
+        let _ = bc_media.save_ai_catalog(s.ai_catalog)
+        if cmd.flag {
+            if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+            if selected_or_active_clip(s) is .Some(c) {
+                let u = c; u.transform.art_style = nid; u.transform.art_intensity = if cmd.value > 0.05 { cmd.value } else { 0.88 }
+                let _ = bc_timeline.replace_clip(mut s.proj, move u)
+                recompute_frame_and_scopes(mut s)
+            }
+        }
+        data = saved_json
+        msg = "Estilo \"${saved_name}\" (ID ${nid}) creado y guardado en catálogo."
+    } else if act == "catalog_create_effect" {
+        let nid = bc_timeline.next_custom_effect_id(s.ai_catalog)
+        let def = try {
+            let parsed = std.json.decode<bc_timeline.CustomEffectDef>(cmd.text)?
+            parsed.id = nid
+            if !cmd.name.is_empty() { parsed.name = cmd.name.clone() }
+            if parsed.created_by.is_empty() { parsed.created_by = "Agente MCP" }
+            parsed
+        } catch {
+            _ => {
+                let d = bc_timeline.synthesize_effect_from_prompt(cmd.text, cmd.name, nid)
+                d.created_by = "Agente MCP"
+                d
+            }
+        }
+        let saved_json = std.json.encode(def)
+        let saved_name = def.name.clone()
+        s.ai_catalog.effects.push(move def)
+        let _ = bc_media.save_ai_catalog(s.ai_catalog)
+        if cmd.flag {
+            if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+            update_state(mut s, .ApplyCustomEffect { id: nid }, mut dummy)
+        }
+        data = saved_json
+        msg = "Efecto \"${saved_name}\" (ID ${nid}) creado y guardado en catálogo."
+    } else if act == "catalog_delete" {
+        let target_id = cmd.int_val.to_u8()
+        if cmd.mode == "animation" { update_state(mut s, .DeleteAiAnimation { id: target_id }, mut dummy) }
+        else if cmd.mode == "transition" { update_state(mut s, .DeleteAiTransition { id: target_id }, mut dummy) }
+        else if cmd.mode == "style" { update_state(mut s, .DeleteAiStyle { id: target_id }, mut dummy) }
+        else if cmd.mode == "effect" { update_state(mut s, .DeleteAiEffect { id: target_id }, mut dummy) }
+        msg = s.notice_text.clone()
+    } else if act == "apply_transition" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .ApplyTransitionId { id: cmd.int_val.to_u8() }, mut dummy)
+        if cmd.dur_ms >= 100 {
+            if selected_or_active_clip(s) is .Some(c) {
+                let u = c; u.transition_ms = cmd.dur_ms
+                let _ = bc_timeline.replace_clip(mut s.proj, move u)
+                recompute_frame_and_scopes(mut s)
+            }
+        }
+        msg = s.notice_text.clone()
+    } else if act == "apply_custom_effect" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .ApplyCustomEffect { id: cmd.int_val.to_u8() }, mut dummy)
+        msg = s.notice_text.clone()
+    // --- Real AI Audio Listening, Silence Detection, Loudness & Timeline Marking ---
+    } else if act == "audio_analyze_full" {
+        let (mpath, off_ms, dur_ms, fb_peaks) = resolve_audio_target_for_mcp(s, cmd.id, cmd.idx)
+        let thr = if cmd.value < -1.0 { cmd.value } else { -35.0 }
+        let min_sil = if cmd.dur_ms >= 80 { cmd.dur_ms } else { 350 }
+        let bin_ms = if cmd.int_val >= 50 { cmd.int_val } else { 200 }
+        let rep = bc_media.analyze_full_audio_for_agent(
+            mpath, off_ms, dur_ms, thr, min_sil, bin_ms,
+            fb_peaks.view_of(), s.proj.transcript.view_of(),
+        )
+        msg = rep.summary.clone()
+        data = std.json.encode(rep)
+    } else if act == "audio_detect_silences" {
+        let (mpath, off_ms, _, _) = resolve_audio_target_for_mcp(s, cmd.id, cmd.idx)
+        let thr = if cmd.value < -1.0 { cmd.value } else { -35.0 }
+        let min_sil = if cmd.dur_ms >= 80 { cmd.dur_ms } else { 350 }
+        let spans = bc_media.detect_silences_ffmpeg(mpath, thr, min_sil, off_ms, s.proj.transcript.view_of())
+        if cmd.flag {
+            // Mark every detected silence directly on the timeline!
+            for si in 0..spans.len() {
+                let sp = spans[si]
+                s.proj.markers.push(bc_timeline.Marker { time: bc_time.Time.from_ms(sp.start_ms), label: "Silencio ${si + 1u64} (${fmt_sec(sp.duration_ms)})", is_beat: false })
+            }
+        }
+        if cmd.flag2 && !spans.is_empty() {
+            // Ripple-cut every detected silence synchronously across video + audio!
+            let cut_r: Vec<(i64, i64)> = []
+            for si in 0..spans.len() { cut_r.push((spans[si].start_ms, spans[si].end_ms)) }
+            s.history.push("Cortar silencios MCP", s.proj)
+            let cut_ms = bc_timeline.ripple_cut_ranges(mut s.proj, cut_r.view_of())
+            recompute_frame_and_scopes(mut s); sync_audio_engine(s)
+            msg = "${spans.len()} silencios detectados y cortados (${fmt_sec(cut_ms)})."
+        } else {
+            msg = "${spans.len()} silencios detectados${if cmd.flag { " y marcados en la línea de tiempo" } else { "" }}."
+        }
+        data = std.json.encode(spans)
+    } else if act == "audio_extract_segment_wav" {
+        let (mpath, off_ms, dur_ms, _) = resolve_audio_target_for_mcp(s, cmd.id, cmd.idx)
+        let root = mcp_ipc_root()
+        let out_wav = if cmd.path.is_empty() { "${root}/audio_segment.wav" } else { cmd.path.clone() }
+        let req_s = std.num.max<i64>(cmd.start_ms - off_ms, 0)
+        let req_e = if cmd.end_ms > cmd.start_ms { cmd.end_ms - off_ms } else { std.num.min<i64>(req_s + 5000, std.num.max<i64>(dur_ms, 3000)) }
+        ok = bc_media.extract_audio_segment_wav(mpath, req_s, req_e, out_wav)
+        shot = if ok { out_wav.clone() } else { "" }
+        msg = if ok { "Audio extraído (${req_s}..${req_e} ms) en ${out_wav}." } else { "No se pudo extraer segmento WAV." }
+        data = "{\"wav_path\":\"${shot}\",\"start_ms\":${cmd.start_ms},\"end_ms\":${cmd.start_ms + (req_e - req_s)}}"
+    } else if act == "audio_mark_ranges" {
+        if cmd.mode == "mark_beats" {
+            update_state(mut s, .DetectMusicBeats, mut dummy)
+            for bi in 0..s.proj.beat_times_ms.len() {
+                s.proj.markers.push(bc_timeline.Marker { time: bc_time.Time.from_ms(s.proj.beat_times_ms[bi]), label: "Pulso ${bi + 1u64}", is_beat: true })
+            }
+            msg = "${s.proj.beat_times_ms.len()} pulsos marcados como marcadores en la línea de tiempo."
+        } else {
+            let lbl = if cmd.text.is_empty() { "Marca IA" } else { cmd.text.clone() }
+            let at_t = if cmd.start_ms >= 0 { bc_time.Time.from_ms(cmd.start_ms) } else { s.proj.playhead }
+            s.proj.markers.push(bc_timeline.Marker { time: at_t, label: lbl, is_beat: false })
+            msg = "Marcador agregado en ${at_t.to_ms()} ms."
+        }
+    } else if act == "audio_ripple_cut_range" {
+        if cmd.end_ms > cmd.start_ms {
+            s.history.push("Corte por rango MCP", s.proj)
+            let ranges: Vec<(i64, i64)> = [(cmd.start_ms, cmd.end_ms)]
+            let cut_ms = bc_timeline.ripple_cut_ranges(mut s.proj, ranges.view_of())
+            recompute_frame_and_scopes(mut s); sync_audio_engine(s)
+            msg = "Rango ${cmd.start_ms}..${cmd.end_ms} ms cortado sincronizado (${fmt_sec(cut_ms)})."
+        } else { ok = false; msg = "Rango inválido (end_ms debe ser mayor que start_ms)." }
+    // --- CapCut Pro AI FX, 24 Video FX, Voice Changer, TTS, Translate, Templates & Local CapCut Importer ---
+    } else if act == "set_chroma_key" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c
+            u.transform.chroma_enabled = cmd.flag
+            if cmd.hex > 0u32 { u.transform.chroma_hex = cmd.hex }
+            if cmd.value > 0.01 { u.transform.chroma_strength = std.f32.clamp(cmd.value, 0.05, 0.90) }
+            if cmd.v2 >= 0.0 { u.transform.chroma_spill = std.f32.clamp(cmd.v2, 0.0, 1.0) }
+            let _ = bc_timeline.replace_clip(mut s.proj, move u); recompute_frame_and_scopes(mut s)
+            msg = if cmd.flag { "Chroma Key activado." } else { "Chroma Key desactivado." }
+        }
+    } else if act == "set_relight" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c
+            u.transform.relight_mode = (cmd.int_val % 6).to_u8()
+            if cmd.value > 0.0 { u.transform.relight_intensity = std.f32.clamp(cmd.value, 0.0, 1.0) }
+            if cmd.v2 > 0.0 { u.transform.relight_x = std.f32.clamp(cmd.v2, 0.0, 1.0) }
+            if cmd.v3 > 0.0 { u.transform.relight_y = std.f32.clamp(cmd.v3, 0.0, 1.0) }
+            let _ = bc_timeline.replace_clip(mut s.proj, move u); recompute_frame_and_scopes(mut s)
+            msg = "Iluminación IA actualizada."
+        }
+    } else if act == "set_beauty" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c
+            u.transform.beauty_smooth = std.f32.clamp(cmd.value, 0.0, 1.0)
+            u.transform.beauty_brighten = std.f32.clamp(cmd.v2, 0.0, 1.0)
+            let _ = bc_timeline.replace_clip(mut s.proj, move u); recompute_frame_and_scopes(mut s)
+            msg = "Retoque facial aplicado."
+        }
+    } else if act == "set_inpaint" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c
+            u.transform.inpaint_enabled = cmd.flag
+            if cmd.v3 > 0.02 && cmd.v4 > 0.02 {
+                u.transform.inpaint_x = std.f32.clamp(cmd.value, 0.02, 0.90)
+                u.transform.inpaint_y = std.f32.clamp(cmd.v2, 0.02, 0.90)
+                u.transform.inpaint_w = std.f32.clamp(cmd.v3, 0.03, 0.60)
+                u.transform.inpaint_h = std.f32.clamp(cmd.v4, 0.03, 0.60)
+            }
+            let _ = bc_timeline.replace_clip(mut s.proj, move u); recompute_frame_and_scopes(mut s)
+            msg = if cmd.flag { "Eliminación IA (inpainting) activa." } else { "Eliminación IA desactivada." }
+        }
+    } else if act == "set_deflicker" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c; u.transform.deflicker = cmd.flag
+            let _ = bc_timeline.replace_clip(mut s.proj, move u); recompute_frame_and_scopes(mut s)
+        }
+    } else if act == "set_optical_flow" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        if selected_or_active_clip(s) is .Some(c) {
+            let u = c; u.transform.optical_flow = cmd.flag
+            let _ = bc_timeline.replace_clip(mut s.proj, move u)
+        }
+    } else if act == "track_subject_vision" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        let (kind, cx, cy, bw, bh) = bc_media.detect_subject_box_vision(active_ungraded_frame_view(s), VP_W, VP_H)
+        if cmd.flag { update_state(mut s, .RunSubjectTrack, mut dummy) }
+        data = "{\"kind\":${kind},\"cx\":${cx},\"cy\":${cy},\"bw\":${bw},\"bh\":${bh}}"
+        msg = if kind == 2u32 { "Rostro detectado por Vision IA." } else { "Sujeto principal detectado por Vision IA." }
+    } else if act == "set_video_fx" {
+        if cmd.id > 0u64 { s.proj.selected_clip_id = .Some(cmd.id) }
+        update_state(mut s, .SetVideoFx { id: cmd.int_val.to_u8() }, mut dummy)
+        if cmd.value > 0.01 { update_state(mut s, .SetVideoFxIntensity { v: cmd.value }, mut dummy) }
+        msg = s.notice_text.clone()
+    } else if act == "set_voice_fx" {
+        update_state(mut s, .SetVoiceFx { mode: cmd.int_val.to_u8() }, mut dummy)
+        msg = s.notice_text.clone()
+    } else if act == "generate_tts" {
+        if !cmd.text.is_empty() { s.tts_text = cmd.text.clone() }
+        if cmd.int_val >= 0 { s.tts_voice_idx = (cmd.int_val % 4).to_u8() }
+        update_state(mut s, .GenerateTtsVoiceover, mut dummy)
+        msg = s.notice_text.clone()
+    } else if act == "translate_subtitles" {
+        let lang = if cmd.mode.is_empty() { "en" } else { cmd.mode.clone() }
+        update_state(mut s, .TranslateSubtitles { lang }, mut dummy)
+        msg = s.notice_text.clone()
+        data = std.json.encode(s.proj.subtitles)
+    } else if act == "apply_template" {
+        update_state(mut s, .ApplyTitleTemplate { idx: cmd.int_val.to_u8() }, mut dummy)
+        msg = s.notice_text.clone()
+    } else if act == "list_local_capcut" {
+        s.local_capcut_drafts = bc_media.discover_local_capcut_drafts()
+        s.local_capcut_luts = bc_media.discover_local_capcut_luts()
+        let d_json = std.json.encode(s.local_capcut_drafts)
+        let l_json = std.json.encode(s.local_capcut_luts)
+        data = "{\"drafts\":${d_json},\"luts\":${l_json}}"
+        msg = "${s.local_capcut_drafts.len()} borradores y ${s.local_capcut_luts.len()} LUTs locales de CapCut detectados."
+    } else if act == "open_local_capcut_draft" {
+        s.local_capcut_drafts = bc_media.discover_local_capcut_drafts()
+        let target_ix = cmd.idx
+        if !cmd.name.is_empty() {
+            for i in 0..s.local_capcut_drafts.len() {
+                if s.local_capcut_drafts[i].name == cmd.name { target_ix = i; break }
+            }
+        }
+        update_state(mut s, .OpenLocalCapCutDraft { idx: target_ix }, mut dummy)
+        msg = s.notice_text.clone()
+    } else if act == "apply_local_capcut_lut" {
+        s.local_capcut_luts = bc_media.discover_local_capcut_luts()
+        let target_ix = cmd.idx
+        if !cmd.name.is_empty() {
+            for i in 0..s.local_capcut_luts.len() {
+                if s.local_capcut_luts[i].name == cmd.name { target_ix = i; break }
+            }
+        }
+        update_state(mut s, .ApplyLocalCapCutLut { idx: target_ix }, mut dummy)
+        msg = s.notice_text.clone()
+    } else if act == "check_updates" {
+        if !cmd.path.is_empty() {
+            update_state(mut s, .SetUpdateFeedUrl { url: cmd.path.clone() }, mut dummy)
+        }
+        update_state(mut s, .CheckUpdates { manual: true }, mut dummy)
+        msg = "Buscando actualizaciones en ${s.upd_feed_url}"
+    } else if act == "set_update_feed" {
+        update_state(mut s, .SetUpdateFeedUrl { url: cmd.path.clone() }, mut dummy)
+        msg = "Feed de actualizaciones guardado: ${s.upd_feed_url}"
+    } else if act == "get_update_status" {
+        sync_updater_state(mut s)
+        data = "{\"current_version\":\"${s.upd_current_ver}\",\"current_build\":${s.upd_current_build},\"status\":${s.upd_status},\"remote_version\":\"${s.upd_remote_ver}\",\"remote_build\":${s.upd_remote_build},\"title\":\"${s.upd_title}\",\"feed_url\":\"${s.upd_feed_url}\",\"size_bytes\":${s.upd_size_bytes},\"progress\":${s.upd_progress},\"error\":\"${s.upd_error}\"}"
+        msg = "Estado del actualizador."
+    } else if act == "open_update_modal" {
+        update_state(mut s, .OpenUpdateModal, mut dummy)
+        msg = "Modal de novedades abierto."
+    } else if act == "install_update" {
+        update_state(mut s, .InstallUpdate, mut dummy)
+        msg = "Descargando e instalando BloodCut ${s.upd_remote_ver}."
+    } else {
+        ok = false; msg = "Acción MCP desconocida: ${act}"
+    }
+
+    build_reply(s, act, ok, msg, shot, data)
+}
+
+priv fn resolve_audio_target_for_mcp(s: AppState, clip_id: u64, track_ix: u64) -> (str, i64, i64, Vec<f32>) {
+    if clip_id > 0u64 {
+        if bc_timeline.find_clip(s.proj, clip_id) is .Some(c) {
+            let p = if find_asset_by_id(s.proj, c.asset_id) is .Some(a) { a.path } else { "" }
+            return (p, c.range.start.to_ms(), c.range.duration.to_ms(), s.wave_a1.clone())
+        }
+    }
+    if track_ix < s.proj.tracks.audio.len() && !s.proj.tracks.audio[track_ix].clips.is_empty() {
+        let c = s.proj.tracks.audio[track_ix].clips[0]
+        let p = if find_asset_by_id(s.proj, c.asset_id) is .Some(a) { a.path } else { "" }
+        let fb = match track_ix { 1u64 => s.wave_a2.clone(), 2u64 => s.wave_a3.clone(), _ => s.wave_a1.clone() }
+        return (p, c.range.start.to_ms(), c.range.duration.to_ms(), fb)
+    }
+    (find_primary_audio_path(s.proj), 0, s.proj.duration().to_ms(), s.wave_a1.clone())
+}
+
+/// Polls `~/.bloodcut/ipc/req/*.json` non-blockingly inside the live macOS event loop!
+/// Returns `true` if any command mutated state (so the GUI window immediately repaints!).
+pub fn poll_mcp_ipc_requests(mut s: AppState) -> bool needs {
+    bc_media.MetalSys, std.sys.Fs, std.sys.Process, std.sys.Env, ui.desktop.Host
+} {
+    let root = mcp_ipc_root()
+    let req_dir = "${root}/req"
+    let res_dir = "${root}/res"
+    let entries = try { std.sys.Fs.list(req_dir)? } catch { _ => [] }
+    if entries.is_empty() { return false }
+
+    let handled = false
+    for i in 0..entries.len() {
+        let fname = entries[i].name
+        if !fname.ends_with(".json") { continue }
+        let full_req = "${req_dir}/${fname}"
+        let txt = try { std.sys.Fs.read_text(full_req)? } catch { _ => "" }
+        let _ = try { std.sys.Fs.remove(full_req)? } catch { _ => () }
+        if txt.is_empty() { continue }
+
+        let reply = try {
+            let cmd = std.json.decode<McpCommand>(txt)?
+            execute_mcp_command(mut s, cmd)
+        } catch {
+            _ => build_reply(s, "parse_error", false, "JSON de comando MCP inválido.", "", "")
+        }
+
+        let res_json = std.json.encode(reply)
+        let tmp_res = "${res_dir}/${fname}.tmp"
+        let fin_res = "${res_dir}/${fname}"
+        let _ = try { std.sys.write_text(tmp_res, res_json)? } catch { _ => () }
+        let _ = try { std.sys.Fs.rename(tmp_res, fin_res)? } catch { _ => () }
+        handled = true
+    }
+    if handled { write_mcp_heartbeat(s) }
+    handled
+}

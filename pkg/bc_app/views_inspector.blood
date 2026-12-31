@@ -1,0 +1,852 @@
+/// BloodCut 1:1 Right Inspector (`Imagen` w/ Fondo IA, Definición, Pulso, Mezcla, Máscara;
+/// `Velocidad` w/ 4-point Rampa curve + Tono de voz; `Animación` w/ 62 real live animations;
+/// `Color` rápido w/ Automático & Igualar con; `Estilo` w/ 7 live pixel shaders + A tu manera;
+/// `Texto` w/ Tipografía, Alineación, Color & Detrás de la persona; `Dibujo` for stickers;
+/// `Audio` clip DSP; `Secuencia` when no clip selected) + Right-Click Clip Context Menu!
+namespace bc_app
+
+priv fn contains_ci(haystack: str, needle: str) -> bool {
+    if needle.is_empty() { return true }
+    let hb: [u8] = haystack
+    let nb: [u8] = needle
+    if nb.len() > hb.len() { return false }
+    let limit = hb.len() - nb.len() + 1u64
+    for i in 0..limit {
+        let ok = true
+        for j in 0..nb.len() {
+            let a = hb[i + j]; let b = nb[j]
+            let al = if a >= 65u8 && a <= 90u8 { a + 32u8 } else { a }
+            let bl = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+            if al != bl { ok = false; break }
+        }
+        if ok { return true }
+    }
+    false
+}
+
+priv fn tag_matches(tag: bc_timeline.AnimTag, filter: u8) -> bool {
+    match filter {
+        0u8 => true, 1u8 => tag is .Basicos, 2u8 => tag is .Flash
+        3u8 => tag is .Zoom, 4u8 => tag is .Movimiento, 5u8 => tag is .Giro, _ => tag is .Glitch3D
+    }
+}
+
+/// Complete 1:1 Right Inspector Panel.
+pub fn draw_edit_inspector_panel(s: AppState, insp_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.all(14.0), clip_children: true })
+    let sl_track_w = std.f32.clamp(insp_w - 178.0, 62.0, 180.0)
+    v.col("insp_panel", ui.Box { w: .Fixed { pt: insp_w }, h: .Fill, gap: 10.0, style: panel_st }) { mut v =>
+        let clip_opt: Option<bc_timeline.Clip> = if s.proj.selected_clip_id is .Some(cid) {
+            bc_timeline.find_clip(s.proj, cid)
+        } else { .None }
+
+        let .Some(clip) = clip_opt else {
+            draw_project_details_inspector(s, mut v, pal)
+            return
+        }
+
+        let sel_cnt = selected_clip_count(s)
+        v.row("insp_hd_row", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            let nm = if sel_cnt > 1u64 { "${sel_cnt} clips seleccionados" }
+                     else { trunc_utf8(clip.name, 22u64) }
+            v.text("clip_hd", nm, v.style(ui.Style { color: .Some(pal.ink), font: font_heading() }))
+            bc_icon_button(mut v, "insp_ctx", .MenuDots, 15.0, s.ctx_menu_open, false, pal, .OpenClipContextMenu { id: clip.id, x: 960.0, y: 120.0 })
+        }
+
+        if sel_cnt > 1u64 {
+            v.row("multi_acts", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                bc_button_secondary(mut v, "ma_dup", "Duplicar", true, pal, .DuplicateClip)
+                bc_button_secondary(mut v, "ma_cmb", "Combinar", true, pal, .CreateCompoundClip)
+                bc_button_secondary(mut v, "ma_del", "Eliminar", true, pal, .DeleteSelected)
+            }
+        }
+
+        // Contextual Inspector Tabs matching `Main.dc.html` 1:1!
+        v.row("insp_tabs", ui.Box { w: .Fill, h: .Hug, gap: 9.0, align: .Center }) { mut v =>
+            if clip.kind is .Title {
+                bc_text_tab(mut v, "it_txt", "Texto", s.edit_tab is .Text, false, pal, .SetEditTab { tab: .Text })
+                bc_text_tab(mut v, "it_ani", "Animación", s.edit_tab is .Animation, false, pal, .SetEditTab { tab: .Animation })
+            } else if clip.kind is .Sticker {
+                bc_text_tab(mut v, "it_stk", "Dibujo", s.edit_tab is .Sticker, false, pal, .SetEditTab { tab: .Sticker })
+                bc_text_tab(mut v, "it_ani", "Animación", s.edit_tab is .Animation, false, pal, .SetEditTab { tab: .Animation })
+            } else if clip.kind is .Audio {
+                bc_text_tab(mut v, "it_aud", "Audio", s.edit_tab is .Audio, false, pal, .SetEditTab { tab: .Audio })
+                bc_text_tab(mut v, "it_spd", "Velocidad", s.edit_tab is .Speed, false, pal, .SetEditTab { tab: .Speed })
+            } else {
+                bc_text_tab(mut v, "it_vid", "Imagen", s.edit_tab is .Video, false, pal, .SetEditTab { tab: .Video })
+                bc_text_tab(mut v, "it_spd", "Vel.", s.edit_tab is .Speed, false, pal, .SetEditTab { tab: .Speed })
+                bc_text_tab(mut v, "it_ani", "Anim.", s.edit_tab is .Animation, false, pal, .SetEditTab { tab: .Animation })
+                bc_text_tab(mut v, "it_adj", "Color", s.edit_tab is .Adjust, false, pal, .SetEditTab { tab: .Adjust })
+                bc_text_tab(mut v, "it_sty", "Estilo", s.edit_tab is .Style, false, pal, .SetEditTab { tab: .Style })
+            }
+        }
+
+        match s.edit_tab {
+            .Text => draw_inspector_text_tab(s, clip, sl_track_w, mut v, pal)
+            .Sticker => draw_inspector_sticker_tab(clip, sl_track_w, mut v, pal)
+            .Video => draw_inspector_video_tab(s, clip, sl_track_w, mut v, pal)
+            .Audio => draw_inspector_audio_tab(clip, sl_track_w, mut v, pal)
+            .Speed => draw_inspector_speed_tab(clip, insp_w, sl_track_w, mut v, pal)
+            .Animation => draw_inspector_animation_tab(s, clip, insp_w, sl_track_w, mut v, pal)
+            .Adjust => draw_inspector_adjust_tab(s, clip, sl_track_w, mut v, pal)
+            .Style => draw_inspector_style_tab(s, clip, insp_w, sl_track_w, mut v, pal)
+        }
+
+        if !s.notice_text.is_empty() {
+            v.text("notice", s.notice_text, v.style(ui.Style { color: .Some(if s.notice_is_signal { pal.signal } else { pal.ink2 }), font: font_clip() }))
+        }
+    }
+}
+
+/// 1:1 `Secuencia` Inspector Panel when no clip is selected (`InsSecuencia.jpg`).
+priv fn draw_project_details_inspector(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    v.col("proj_det", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween }) { mut v =>
+        v.col("pd_top", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+            v.text("pd_h", "Secuencia", v.style(ui.Style { color: .Some(pal.ink), font: font_heading() }))
+            draw_detail_kv("Nombre", s.proj.name, mut v, pal)
+            draw_detail_kv("Proporción", s.proj.aspect.label(), mut v, pal)
+            draw_detail_kv("Resolución", if s.proj.is_4k { "3840 × 2160 (4K)" } else { "1920 × 1080" }, mut v, pal)
+            draw_detail_kv("Cuadros", s.proj.fps.label(), mut v, pal)
+            draw_detail_kv("Color", if s.proj.dwg_managed { "DaVinci Wide Gamut" } else { "Rec.709 SDR" }, mut v, pal)
+            draw_detail_kv("Duración", fmt_short_tc(s.proj.duration(), s.proj.fps), mut v, pal)
+            draw_detail_kv("Motor", "${s.gpu_name} · Vision IA", mut v, pal)
+            bc_button_secondary(mut v, "pd_asp", "Cambiar proporción (${s.proj.aspect.label()})", true, pal, .CycleAspect)
+            bc_button_secondary(mut v, "pd_ver", "Reencuadrar en vertical 9:16", true, pal, .AutoReframeVertical)
+        }
+        v.row("pd_bot", ui.Box { w: .Fill, h: .Hug, justify: .End }) { mut v =>
+            bc_button_secondary(mut v, "pd_mod", "Preferencias", false, pal, .OpenPrefs)
+        }
+    }
+}
+
+priv fn draw_detail_kv(k: str, val: str, mut v: ui.View<Msg>, pal: Palette) {
+    v.row("dk_${k}", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+        v.text("k", k, v.style(ui.Style { color: .Some(pal.ink3), font: font_label() }))
+        v.text("v", val, v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+    }
+}
+
+/// 1:1 `Texto` Inspector (`InsTexto.jpg` + `AccDetrasPersona.jpg`) + FULL macOS CoreText System Font Catalog Selector!
+priv fn draw_inspector_text_tab(s: AppState, clip: bc_timeline.Clip, sl_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let active_fam = bc_media.resolve_title_font_family(clip.title)
+    v.scroll("txt_ed", ui.Box { w: .Fill, h: .Fill, gap: 11.0 }) { mut v =>
+        v.text("tl", "Texto en cuadro", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+        let fst = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0), font: font_body() })
+        v.field("title_fld", "Texto", clip.title.text, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: fst }, |move txt| .SetTitleText { text: move txt })
+
+        // Tipografía: Quick presets + COMPLETE macOS System Font Catalog (`CTFontManagerCopyAvailableFontFamilyNames`)!
+        v.row("f_hd_r", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("f_h", "Tipografía", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+            v.text("f_cnt", "${s.system_fonts.len()} fuentes en tu Mac", v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+        }
+        let seg_bg = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.all(2.0) })
+        v.row("f_seg", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, style: seg_bg }) { mut v =>
+            draw_seg_pill("tf_0", "Impact", clip.title.font_family.is_empty() && clip.title.font_id == 0u8, mut v, pal, .SetTitleFont { font_id: 0u8 })
+            draw_seg_pill("tf_1", "Helvetica", clip.title.font_family.is_empty() && clip.title.font_id == 1u8, mut v, pal, .SetTitleFont { font_id: 1u8 })
+            draw_seg_pill("tf_2", "Menlo", clip.title.font_family.is_empty() && clip.title.font_id == 2u8, mut v, pal, .SetTitleFont { font_id: 2u8 })
+        }
+
+        // Active font + Searchable complete PC Font Selector
+        let sr_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
+        v.row("f_sr_r", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0, style: sr_st }) { mut v =>
+            draw_bc_icon(mut v, "fs_ic", .Buscar, 12.0, pal.ink3, false)
+            let sf_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(pal.ink), font: font_clip() })
+            v.field("font_q", "Buscar fuente (actual: ${active_fam})...", s.font_search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 24.0 }, style: sf_st }, |move q| .SetFontSearch { query: move q })
+        }
+
+        let flist_st = v.style(ui.Style { bg: .Some(pal.lane), radius: 6.0, pad: ui.Insets.all(4.0), clip_children: true })
+        v.col("font_list_box", ui.Box { w: .Fill, h: .Fixed { pt: 148.0 }, style: flist_st }) { mut v =>
+            v.scroll("font_sc", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                let shown: u64 = 0u64
+                for fi in 0..s.system_fonts.len() {
+                    let fam = s.system_fonts[fi]
+                    if !contains_ci(fam, s.font_search) { continue }
+                    let on = active_fam == fam
+                    let row_st = v.style(ui.Style {
+                        bg: .Some(if on { pal.well } else { ui.Color.clear() }), hover_bg: .Some(pal.raised)
+                        border: if on { .Some(pal.crimson) } else { .None }, border_w: if on { 1.0 } else { 0.0 }
+                        radius: 4.0, pad: ui.Insets.xy(8.0, 4.0)
+                    })
+                    v.row_ix(fi, ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, align: .Center, justify: .SpaceBetween, style: row_st }) { mut v =>
+                        v.on_click(.SetTitleFontFamily { family: fam.clone() })
+                        v.text("fn", fam, v.style(ui.Style { color: .Some(if on { pal.ink } else { pal.ink2 }), font: font_clip() }))
+                        if on { v.text("fa", "Activa", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() })) }
+                    }
+                    shown += 1u64
+                }
+                if shown == 0u64 {
+                    v.text("f_none", "Sin coincidencias en las fuentes instaladas.", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                }
+            }
+        }
+
+        // Alineación (`Izquierda`, `Centro`, `Derecha`)
+        v.text("a_h", "Alineación", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+        v.row("a_seg", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, style: seg_bg }) { mut v =>
+            draw_seg_pill("ta_0", "Izq.", clip.title.align == 0u8, mut v, pal, .SetTitleAlign { align: 0u8 })
+            draw_seg_pill("ta_1", "Centro", clip.title.align == 1u8, mut v, pal, .SetTitleAlign { align: 1u8 })
+            draw_seg_pill("ta_2", "Der.", clip.title.align == 2u8, mut v, pal, .SetTitleAlign { align: 2u8 })
+        }
+
+        // 5 Color Swatches
+        v.text("c_h", "Color", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+        let sw_hex: [u32; 5] = [0xf3f1ecu32, 0xd1bc8cu32, 0xe12631u32, 0x6fd9cau32, 0x141415u32]
+        v.row("tc_sw", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            for si in 0..5u64 {
+                let on = clip.title.color_hex == sw_hex[si]
+                let st = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(sw_hex[si], 1.0)), corners: .Circle
+                    border: if on { .Some(pal.crimson) } else { .Some(pal.line) }, border_w: if on { 2.0 } else { 1.0 }
+                })
+                v.col_ix(si, ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, style: st }) { mut v =>
+                    v.on_click(.SetTitleColor { hex: sw_hex[si] })
+                }
+            }
+        }
+
+        // Lugar: `Adelante de todo` | `Detrás de la persona` (REAL Apple Vision / Cutout Depth Compositing!)
+        v.text("l_h", "Lugar en la escena", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+        v.row("l_seg", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 3.0, style: seg_bg }) { mut v =>
+            draw_seg_pill("tl_f", "Adelante de todo", !clip.title.behind_person, mut v, pal, if clip.title.behind_person { .ToggleTitleBehindPerson } else { .DismissNotice })
+            draw_seg_pill("tl_b", "Detrás de la persona", clip.title.behind_person, mut v, pal, if !clip.title.behind_person { .ToggleTitleBehindPerson } else { .DismissNotice })
+        }
+
+        bc_slider_row(mut v, "tx_op", "Opacidad", clip.transform.opacity, 0.0, 100.0, 100.0, fmt_pct(clip.transform.opacity), sl_w, pal) { val => .SetOpacity { pct: val } }
+        v.text("td", "Duración: ${fmt_sec(clip.range.duration.to_ms())}", v.style(ui.Style { color: .Some(pal.ink3), font: font_label() }))
+    }
+}
+
+/// 1:1 `Dibujo` Inspector for Vector Stickers (`S1` track).
+priv fn draw_inspector_sticker_tab(clip: bc_timeline.Clip, sl_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    v.scroll("stk_ed", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.text("sh", "Color del trazo", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+        let sw_hex: [u32; 5] = [0xf3f1ecu32, 0xd1bc8cu32, 0xe12631u32, 0x6fd9cau32, 0x141415u32]
+        v.row("sc_sw", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            for si in 0..5u64 {
+                let on = clip.sticker_color == sw_hex[si]
+                let st = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(sw_hex[si], 1.0)), corners: .Circle
+                    border: if on { .Some(pal.crimson) } else { .Some(pal.line) }, border_w: if on { 2.0 } else { 1.0 }
+                })
+                v.col_ix(si, ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, style: st }) { mut v =>
+                    v.on_click(.SetStickerClipColor { hex: sw_hex[si] })
+                }
+            }
+        }
+        bc_slider_row(mut v, "sk_sc", "Escala", clip.transform.scale_pct, 25.0, 250.0, 100.0, fmt_pct(clip.transform.scale_pct), sl_w, pal) { val => .SetScale { pct: val } }
+        bc_slider_row(mut v, "sk_px", "Horizontal", clip.transform.pos_x, -600.0, 600.0, 0.0, fmt_int(clip.transform.pos_x, false), sl_w, pal) { val => .SetPosX { px: val } }
+        bc_slider_row(mut v, "sk_py", "Vertical", clip.transform.pos_y, -400.0, 400.0, 0.0, fmt_int(clip.transform.pos_y, false), sl_w, pal) { val => .SetPosY { px: val } }
+        bc_slider_row(mut v, "sk_op", "Opacidad", clip.transform.opacity, 0.0, 100.0, 100.0, fmt_pct(clip.transform.opacity), sl_w, pal) { val => .SetOpacity { pct: val } }
+    }
+}
+
+/// 1:1 `Imagen` Inspector (`Main.dc.html`: Transformación, Recortar/Espejar/Rotar, Fondo IA, Definición, Pulso, Mezcla, Máscara).
+priv fn draw_inspector_video_tab(s: AppState, clip: bc_timeline.Clip, sl_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let seg_bg = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.all(2.0) })
+    v.col("vid_tab", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.row("vid_sub", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, style: seg_bg }) { mut v =>
+            draw_seg_pill("vs_bas", "Básico", s.video_sub_tab is .Basic, mut v, pal, .SetVideoSubTab { tab: .Basic })
+            draw_seg_pill("vs_msk", "Máscara", s.video_sub_tab is .Mask, mut v, pal, .SetVideoSubTab { tab: .Mask })
+            draw_seg_pill("vs_ret", "IA / Retoque", s.video_sub_tab is .Retouch, mut v, pal, .SetVideoSubTab { tab: .Retouch })
+        }
+
+        v.scroll("vid_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            match s.video_sub_tab {
+                .Basic => {
+                    v.row("tf_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("t", "Transformación", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                        v.row("tf_btns", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                            let has_kf = !clip.kf_scale.is_empty()
+                            v.col("kf_top", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center }) { mut v =>
+                                v.on_click(.ToggleScaleKeyframe)
+                                draw_bc_icon(mut v, "ki", .Fotograma, 11.0, if has_kf { pal.sand } else { pal.ink3 }, has_kf)
+                            }
+                            bc_button_quiet(mut v, "tf_rst", "Restablecer", false, pal, .ResetTransform)
+                        }
+                    }
+
+                    bc_slider_row(mut v, "sl_sc", "Escala", clip.transform.scale_pct, 25.0, 250.0, 100.0, fmt_pct(clip.transform.scale_pct), sl_w, pal) { val => .SetScale { pct: val } }
+                    bc_slider_row(mut v, "sl_px", "Horizontal", clip.transform.pos_x, -600.0, 600.0, 0.0, fmt_int(clip.transform.pos_x, false), sl_w, pal) { val => .SetPosX { px: val } }
+                    bc_slider_row(mut v, "sl_py", "Vertical", clip.transform.pos_y, -400.0, 400.0, 0.0, fmt_int(clip.transform.pos_y, false), sl_w, pal) { val => .SetPosY { px: val } }
+                    bc_slider_row(mut v, "sl_rot", "Rotación", clip.transform.rotation_deg, -180.0, 180.0, 0.0, "${fmt_int(clip.transform.rotation_deg, false)}°", sl_w, pal) { val => .SetRotation { deg: val } }
+                    bc_slider_row(mut v, "sl_op", "Opacidad", clip.transform.opacity, 0.0, 100.0, 100.0, fmt_pct(clip.transform.opacity), sl_w, pal) { val => .SetOpacity { pct: val } }
+
+                    // Recortar / Espejar / Rotar 90°
+                    v.row("q_xform", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                        bc_button_secondary(mut v, "qx_crp", "Recortar", true, pal, .EnterCropMode)
+                        bc_button_secondary(mut v, "qx_mir", if clip.transform.flip_h { "Espejar ✓" } else { "Espejar" }, true, pal, .FlipHorizontal)
+                        bc_button_secondary(mut v, "qx_r90", "Rotar 90°", true, pal, .Rotate90)
+                    }
+
+                    // Fondo (REAL Apple Silicon Vision Neural Engine + Official Cutout!)
+                    v.text("bg_hd", "Fondo", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                    v.row("bg_seg", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 2.0, style: seg_bg }) { mut v =>
+                        draw_seg_pill("bg_0", "Original", clip.transform.bg_mode == 0u8, mut v, pal, .SetClipBgMode { mode: 0u8 })
+                        draw_seg_pill("bg_1", "Sin fondo", clip.transform.bg_mode == 1u8, mut v, pal, .SetClipBgMode { mode: 1u8 })
+                        draw_seg_pill("bg_2", "Desenf.", clip.transform.bg_mode == 2u8, mut v, pal, .SetClipBgMode { mode: 2u8 })
+                        draw_seg_pill("bg_3", "Color", clip.transform.bg_mode == 3u8, mut v, pal, .SetClipBgMode { mode: 3u8 })
+                    }
+                    if clip.transform.bg_mode == 3u8 {
+                        let bg_sw: [u32; 6] = [0x0a0a0bu32, 0xf3f1ecu32, 0x0f3d39u32, 0x1d3557u32, 0x4a3d22u32, 0xe12631u32]
+                        v.row("bg_cols", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                            for bi in 0..6u64 {
+                                let on = clip.transform.bg_color == bg_sw[bi]
+                                let st = v.style(ui.Style {
+                                    bg: .Some(ui.Color.from_rgb(bg_sw[bi], 1.0)), corners: .Circle
+                                    border: if on { .Some(pal.crimson) } else { .Some(pal.line) }, border_w: if on { 2.0 } else { 1.0 }
+                                })
+                                v.col_ix(bi, ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style: st }) { mut v =>
+                                    v.on_click(.SetClipBgColor { hex: bg_sw[bi] })
+                                }
+                            }
+                        }
+                    }
+
+                    // Definición (`Original`, `Subida a 4K`, `Sin ruido`)
+                    v.text("def_hd", "Definición", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                    v.row("def_seg", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 2.0, style: seg_bg }) { mut v =>
+                        draw_seg_pill("df_0", "Original", clip.transform.definition_mode == 0u8, mut v, pal, .SetClipDefinition { mode: 0u8 })
+                        draw_seg_pill("df_1", "Subida 4K", clip.transform.definition_mode == 1u8, mut v, pal, .SetClipDefinition { mode: 1u8 })
+                        draw_seg_pill("df_2", "Sin ruido", clip.transform.definition_mode == 2u8, mut v, pal, .SetClipDefinition { mode: 2u8 })
+                    }
+
+                    // Pulso (`Como se filmó`, `Estable`, `Cámara fija`)
+                    v.text("pul_hd", "Pulso", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                    v.row("pul_seg", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 2.0, style: seg_bg }) { mut v =>
+                        draw_seg_pill("pl_0", "Original", clip.transform.stabilize_mode == 0u8, mut v, pal, .SetClipStabilizeMode { mode: 0u8 })
+                        draw_seg_pill("pl_1", "Estable", clip.transform.stabilize_mode == 1u8, mut v, pal, .SetClipStabilizeMode { mode: 1u8 })
+                        draw_seg_pill("pl_2", "Fija", clip.transform.stabilize_mode == 2u8, mut v, pal, .SetClipStabilizeMode { mode: 2u8 })
+                    }
+
+                    // Mezcla
+                    v.row("blend_row", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, gap: 8.0 }) { mut v =>
+                        v.text_box("bl_lbl", "Mezcla", .Fixed { pt: 76.0 }, .Hug, v.style(ui.Style { color: .Some(pal.ink2), font: font_body() }))
+                        let sel_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0, pad: ui.Insets.xy(10.0, 0.0) })
+                        v.row("bl_box", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween, style: sel_st }) { mut v =>
+                            v.on_click(.CycleBlendMode)
+                            v.text("bl_v", clip.transform.blend_mode.label(), v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+                            draw_bc_icon(mut v, "bl_c", .ChevronDown, 12.0, pal.ink3, false)
+                        }
+                    }
+
+                    // Active Look quick-jump row
+                    let look_name = if clip.grade.nodes.len() >= 5u64 && !(clip.grade.nodes[4].film.stock is .None) {
+                        clip.grade.nodes[4].film.stock.label()
+                    } else { "Sin look" }
+                    let lk_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 6.0, pad: ui.Insets.all(8.0) })
+                    v.row("look_jump", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, align: .Center, gap: 10.0, style: lk_st }) { mut v =>
+                        v.on_click(.SetWorkspace { ws: .Color })
+                        let th_st = v.style(ui.Style { radius: 4.0, clip_children: true })
+                        v.col("lk_th_box", ui.Box { w: .Fixed { pt: 50.0 }, h: .Fixed { pt: 30.0 }, style: th_st }) { mut v =>
+                            v.image("lk_th", ui.Size { w: 50.0, h: 30.0 }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_VIEWPORT }))
+                        }
+                        v.text_box("lk_nm", look_name, .Fill, .Hug, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                        draw_bc_icon(mut v, "lk_go", .ChevronRight, 14.0, pal.ink3, false)
+                    }
+                }
+                .Mask => {
+                    v.text("mk_h", "Forma de máscara", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                    let shapes: [str; 5] = ["Ninguna", "Horizontal", "Espejo", "Círculo", "Rectángulo"]
+                    v.col("mk_grid", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        for si in 0..5u64 {
+                            let act = clip.transform.mask_shape == si.to_u8()
+                            let st = v.style(ui.Style {
+                                bg: .Some(if act { pal.well } else { pal.raised })
+                                border: if act { .Some(pal.crimson) } else { .None }, border_w: if act { 1.5 } else { 0.0 }
+                                radius: 6.0, pad: ui.Insets.xy(10.0, 7.0)
+                            })
+                            v.row_ix(si, ui.Box { w: .Fill, h: .Hug, style: st }) { mut v =>
+                                v.on_click(.SetMaskShape { shape: si.to_u8() })
+                                v.text("sn", shapes[si], v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+                            }
+                        }
+                    }
+                    if clip.transform.mask_shape > 0u8 {
+                        bc_slider_row(mut v, "mk_sc", "Tamaño", clip.transform.mask_scale, 0.1, 1.3, 0.65, fmt_pct(clip.transform.mask_scale * 100.0), sl_w, pal) { x => .SetMaskScale { v: x } }
+                        bc_slider_row(mut v, "mk_fe", "Difuminado", clip.transform.mask_feather, 0.01, 0.40, 0.08, fmt_pct(clip.transform.mask_feather * 100.0), sl_w, pal) { x => .SetMaskFeather { v: x } }
+                        bc_toggle_row(mut v, "mk_inv", "Invertir máscara", clip.transform.mask_invert, pal, .ToggleMaskInvert)
+                    }
+                }
+                .Retouch => {
+                    // Chroma Key (Pantalla verde / Croma)
+                    v.text("ck_h", "Chroma Key (Croma)", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                    bc_toggle_row(mut v, "ck_on", "Activar croma", clip.transform.chroma_enabled, pal, .ToggleChromaKey)
+                    if clip.transform.chroma_enabled {
+                        let ck_sw: [u32; 4] = [0x00b140u32, 0x0047bbu32, 0xf3f1ecu32, 0x0a0a0bu32]
+                        v.row("ck_cols", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                            for ci in 0..4u64 {
+                                let on = clip.transform.chroma_hex == ck_sw[ci]
+                                let st = v.style(ui.Style {
+                                    bg: .Some(ui.Color.from_rgb(ck_sw[ci], 1.0)), corners: .Circle
+                                    border: if on { .Some(pal.crimson) } else { .Some(pal.line) }, border_w: if on { 2.0 } else { 1.0 }
+                                })
+                                v.col_ix(ci, ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, style: st }) { mut v =>
+                                    v.on_click(.SetChromaColor { hex: ck_sw[ci] })
+                                }
+                            }
+                        }
+                        bc_slider_row(mut v, "ck_st", "Intensidad", clip.transform.chroma_strength * 100.0, 5.0, 90.0, 42.0, fmt_pct(clip.transform.chroma_strength * 100.0), sl_w, pal) { x => .SetChromaStrength { v: x / 100.0 } }
+                        bc_slider_row(mut v, "ck_sp", "Antirreflejo", clip.transform.chroma_spill * 100.0, 0.0, 100.0, 55.0, fmt_pct(clip.transform.chroma_spill * 100.0), sl_w, pal) { x => .SetChromaSpill { v: x / 100.0 } }
+                    }
+
+                    // Retoque facial (Skin Beauty)
+                    v.text("bt_h", "Retoque facial", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                    bc_slider_row(mut v, "bt_sm", "Suavizar piel", clip.transform.beauty_smooth * 100.0, 0.0, 100.0, 0.0, fmt_pct(clip.transform.beauty_smooth * 100.0), sl_w, pal) { x => .SetBeautySmooth { v: x / 100.0 } }
+                    bc_slider_row(mut v, "bt_br", "Iluminar rostro", clip.transform.beauty_brighten * 100.0, 0.0, 100.0, 0.0, fmt_pct(clip.transform.beauty_brighten * 100.0), sl_w, pal) { x => .SetBeautyBrighten { v: x / 100.0 } }
+
+                    // Adición de iluminación IA (Smart Relight)
+                    v.text("rl_h", "Iluminación IA", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                    let rl_names: [str; 6] = ["Original", "Cálida", "Fría", "Atardecer", "Estudio", "Neón"]
+                    v.row("rl_r1", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        for ri in 0..3u64 { bc_button_quiet(mut v, "rl_${ri}", rl_names[ri], clip.transform.relight_mode == ri.to_u8(), pal, .SetRelightMode { mode: ri.to_u8() }) }
+                    }
+                    v.row("rl_r2", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                        for ri in 3..6u64 { bc_button_quiet(mut v, "rl_${ri}", rl_names[ri], clip.transform.relight_mode == ri.to_u8(), pal, .SetRelightMode { mode: ri.to_u8() }) }
+                    }
+                    if clip.transform.relight_mode > 0u8 {
+                        bc_slider_row(mut v, "rl_in", "Intensidad", clip.transform.relight_intensity * 100.0, 0.0, 100.0, 55.0, fmt_pct(clip.transform.relight_intensity * 100.0), sl_w, pal) { x => .SetRelightIntensity { v: x / 100.0 } }
+                    }
+
+                    // Eliminación IA (Inpainting) + Seguimiento Vision + Deflicker + Flujo óptico
+                    v.text("ia_h", "Herramientas IA", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                    bc_toggle_row(mut v, "ia_inp", "Eliminación de IA (región)", clip.transform.inpaint_enabled, pal, .ToggleInpaint)
+                    bc_toggle_row(mut v, "ia_dfl", "Eliminar parpadeos", clip.transform.deflicker, pal, .ToggleDeflicker)
+                    bc_toggle_row(mut v, "ia_opt", "Flujo óptico (cámara lenta)", clip.transform.optical_flow, pal, .ToggleOpticalFlow)
+                    bc_button_secondary(mut v, "ia_trk", "Seguimiento de sujeto (Vision IA)", true, pal, .RunSubjectTrack)
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 `Audio` Inspector Tab.
+priv fn draw_inspector_audio_tab(clip: bc_timeline.Clip, sl_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    v.scroll("aud_insp", ui.Box { w: .Fill, h: .Fill, gap: 11.0 }) { mut v =>
+        v.text("ai_h", "Mezcla y limpieza", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+        bc_slider_row(mut v, "ca_vol", "Volumen", clip.audio.volume_db, -48.0, 12.0, 0.0, fmt_db(clip.audio.volume_db), sl_w, pal) { x => .SetClipVolume { db: x } }
+        bc_slider_row(mut v, "ca_fi", "Entrada", clip.audio.fade_in_ms.to_f32() / 1000.0, 0.0, 5.0, 0.0, "${fmt_dec1(clip.audio.fade_in_ms.to_f32() / 1000.0, false)} s", sl_w, pal) { x => .SetClipFadeIn { ms: std.f64.round(x.to_f64() * 1000.0).to_i64() } }
+        bc_slider_row(mut v, "ca_fo", "Salida", clip.audio.fade_out_ms.to_f32() / 1000.0, 0.0, 5.0, 0.0, "${fmt_dec1(clip.audio.fade_out_ms.to_f32() / 1000.0, false)} s", sl_w, pal) { x => .SetClipFadeOut { ms: std.f64.round(x.to_f64() * 1000.0).to_i64() } }
+        bc_slider_row(mut v, "ca_dn", "Sin ruido", clip.audio.denoise, 0.0, 1.0, 0.0, fmt_pct(clip.audio.denoise * 100.0), sl_w, pal) { x => .SetClipDenoise { v: x } }
+        bc_toggle_row(mut v, "ca_iso", "Aislar la voz", clip.audio.isolate_voice > 0.5, pal, .IsolateClipVoice)
+        v.row("ca_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            bc_button_secondary(mut v, "ca_nrm", "Nivelar", true, pal, .NormalizeClipAudio)
+            bc_button_secondary(mut v, "ca_sil", "Cortar silencios", true, pal, .CutAllSilencesNow)
+        }
+        bc_button_secondary(mut v, "ca_bts", "Marcar los pulsos", true, pal, .DetectMusicBeats)
+        // Real-time CoreAudio Voice Changer (`Modificador de voz`)
+        v.text("vf_h", "Modificador de voz", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+        let vfx_n: [str; 7] = ["Normal", "Grave", "Aguda", "Eco", "Megáfono", "Lo-Fi", "Robot"]
+        v.row("vf_r1", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            for vi in 0..4u64 { bc_button_quiet(mut v, "vfx_${vi}", vfx_n[vi], clip.audio.voice_fx == vi.to_u8(), pal, .SetVoiceFx { mode: vi.to_u8() }) }
+        }
+        v.row("vf_r2", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            for vi in 4..7u64 { bc_button_quiet(mut v, "vfx_${vi}", vfx_n[vi], clip.audio.voice_fx == vi.to_u8(), pal, .SetVoiceFx { mode: vi.to_u8() }) }
+        }
+        // Real Subtitle Translator (Whisper --translate / Local)
+        v.text("tr_h", "Traducir subtítulos", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+        v.row("tr_b", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+            bc_button_secondary(mut v, "tr_en", "Inglés", true, pal, .TranslateSubtitles { lang: "en" })
+            bc_button_secondary(mut v, "tr_pt", "Portugués", true, pal, .TranslateSubtitles { lang: "pt" })
+            bc_button_secondary(mut v, "tr_es", "Español", true, pal, .TranslateSubtitles { lang: "es" })
+        }
+        bc_button_quiet(mut v, "ca_ws", "Abrir estudio Audio ›", false, pal, .SetWorkspace { ws: .Audio })
+    }
+}
+
+/// 1:1 `Velocidad` Inspector (`EdicionVelocidad.jpg`): Constante vs interactive 4-point `Rampa` curve + `Tono de voz`!
+priv fn draw_inspector_speed_tab(clip: bc_timeline.Clip, insp_w: f32, sl_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let seg_bg = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.all(2.0) })
+    v.scroll("spd_box", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.row("sp_seg", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, style: seg_bg }) { mut v =>
+            draw_seg_pill("sp_con", "Constante", !clip.speed_ramp_on, mut v, pal, if clip.speed_ramp_on { .ToggleSpeedRamp } else { .DismissNotice })
+            draw_seg_pill("sp_rmp", "Rampa", clip.speed_ramp_on, mut v, pal, if !clip.speed_ramp_on { .ToggleSpeedRamp } else { .DismissNotice })
+        }
+
+        if !clip.speed_ramp_on {
+            bc_slider_row(mut v, "sl_spd", "Velocidad", clip.speed, 0.25, 4.0, 1.0, "${fmt_dec2(clip.speed, false)}×", sl_w, pal) { val => .SetSpeed { spd: val } }
+            v.row("spd_pre", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                bc_button_secondary(mut v, "sp_05", "0,5×", true, pal, .SetSpeed { spd: 0.5 })
+                bc_button_secondary(mut v, "sp_10", "1,0×", true, pal, .SetSpeed { spd: 1.0 })
+                bc_button_secondary(mut v, "sp_15", "1,5×", true, pal, .SetSpeed { spd: 1.5 })
+                bc_button_secondary(mut v, "sp_20", "2,0×", true, pal, .SetSpeed { spd: 2.0 })
+            }
+        } else {
+            // Interactive 4-point log2 Speed Ramp Curve Canvas!
+            let rw = std.f32.max(insp_w - 28.0, 180.0)
+            let rh: f32 = 124.0
+            let pts: [f32; 4] = [clip.ramp_p0, clip.ramp_p1, clip.ramp_p2, clip.ramp_p3]
+            let box_st = v.style(ui.Style { bg: .Some(pal.lane), radius: 6.0, clip_children: true })
+            v.stack("rmp_cv_box", ui.Box { w: .Fixed { pt: rw }, h: .Fixed { pt: rh }, style: box_st }) { mut v =>
+                v.on_drag { ev =>
+                    if ev.kind is .Cancel { .None }
+                    else {
+                        let rx = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(ev.rect.w, 1.0), 0.0, 1.0)
+                        let ry = 1.0 - std.f32.clamp((ev.y - ev.rect.y) / std.f32.max(ev.rect.h, 1.0), 0.0, 1.0)
+                        let ix = std.num.min<u64>(std.f32.round(rx * 3.0).to_u64(), 3u64).to_u8()
+                        let spd = std.f64.pow(2.0, (ry * 4.0 - 2.0).to_f64()).to_f32() // 0.25x..4.0x log2!
+                        .Some(.SetSpeedRampPt { ix, val: spd })
+                    }
+                }
+                v.canvas("rmp_cv", ui.Size { w: rw, h: rh }) { mut c, _ =>
+                    let mid_y = rh * 0.5
+                    c.line(ui.canvas.Pt.new(0.0, mid_y), ui.canvas.Pt.new(rw, mid_y), ui.canvas.StrokeStyle { width: 1.0, ink: pal.ink3.with_alpha(0.30) })
+                    let st = ui.canvas.StrokeStyle { width: 2.2, ink: pal.sand, caps: ui.CAP_ROUND }
+                    let prev = ui.canvas.Pt.new(0.0, mid_y)
+                    for si in 0..25u64 {
+                        let u = si.to_f32() / 24.0
+                        let sv = clip.effective_speed_at(u)
+                        let yn = (std.f64.log2(std.f64.max(sv.to_f64(), 0.25)).to_f32() + 2.0) / 4.0
+                        let cur = ui.canvas.Pt.new(u * rw, (1.0 - std.f32.clamp(yn, 0.05, 0.95)) * rh)
+                        if si > 0u64 { c.line(prev, cur, st) }
+                        prev = cur
+                    }
+                    for pi in 0..4u64 {
+                        let yn = (std.f64.log2(std.f64.max(pts[pi].to_f64(), 0.25)).to_f32() + 2.0) / 4.0
+                        let px = (pi.to_f32() / 3.0) * (rw - 16.0) + 8.0
+                        let py = (1.0 - std.f32.clamp(yn, 0.08, 0.92)) * rh
+                        c.arc(ui.canvas.Pt.new(px, py), 4.5, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 2.2, ink: pal.ink })
+                    }
+                }
+            }
+            v.text("rmp_h", "Arrastrá los 4 puntos (0,25× a 4,0×)", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        }
+
+        bc_toggle_row(mut v, "sp_pit", "Mantener tono de voz", clip.audio.keep_pitch, pal, .ToggleKeepPitch)
+        bc_toggle_row(mut v, "sp_rev", "Reproducir al revés", clip.reversed, pal, .ToggleClipReversed)
+        bc_button_secondary(mut v, "sp_frz", "Congelar este cuadro (3,0 s)", true, pal, .FreezeFrame)
+        v.text("dur_info", "Duración: ${fmt_sec(clip.range.duration.to_ms())}", v.style(ui.Style { color: .Some(pal.ink3), font: font_label() }))
+    }
+}
+
+/// 1:1 `Animación` Tab: `Entrada / Salida / En bucle` + ALL 62 Real Live Animations + Search + Duration!
+priv fn draw_inspector_animation_tab(s: AppState, clip: bc_timeline.Clip, insp_w: f32, sl_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let active_id: u8 = match s.anim_group { .In => clip.anim_in, .Out => clip.anim_out, .Combo => clip.anim_combo }
+    let cur_dur_ms: i64 = match s.anim_group { .In => clip.anim_in_ms, .Out => clip.anim_out_ms, .Combo => clip.anim_combo_ms }
+    let all = bc_timeline.all_animations()
+    let filtered: Vec<bc_timeline.AnimMeta> = []
+    for i in 0..all.len() {
+        let a = all[i]
+        if a.group == s.anim_group && tag_matches(a.tag, s.anim_tag_filter) && contains_ci(a.name, s.anim_search) {
+            filtered.push(a.clone())
+        }
+    }
+    let custom_filtered: Vec<bc_timeline.CustomAnimDef> = []
+    for ci in 0..s.ai_catalog.animations.len() {
+        let ca = s.ai_catalog.animations[ci]
+        if ca.group == s.anim_group && contains_ci(ca.name, s.anim_search) {
+            custom_filtered.push(ca.clone())
+        }
+    }
+    let tile_w = std.f32.max((insp_w - 28.0 - 8.0) * 0.5, 92.0)
+
+    v.col("anim_tab", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        let seg_bg = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.all(2.0) })
+        v.row("ani_grp", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 3.0, style: seg_bg }) { mut v =>
+            draw_seg_pill("ag_in", "Entrada", s.anim_group is .In, mut v, pal, .SetAnimGroup { group: .In })
+            draw_seg_pill("ag_out", "Salida", s.anim_group is .Out, mut v, pal, .SetAnimGroup { group: .Out })
+            draw_seg_pill("ag_cmb", "En bucle", s.anim_group is .Combo, mut v, pal, .SetAnimGroup { group: .Combo })
+        }
+
+        // Create & persist new AI Animation directly into catalog!
+        v.row("ai_ani_row", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 5.0, align: .Center }) { mut v =>
+            let af_st = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0), font: font_clip() })
+            v.field("ai_ani_p", "Crear con IA (ej. zoom rebote...)", s.ai_anim_prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: af_st }, |move p| .SetAiAnimPrompt { prompt: move p })
+            bc_button_secondary(mut v, "ai_ani_go", "Crear", false, pal, .CreateAiAnimation)
+        }
+
+        let fld_st = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0), font: font_label() })
+        v.field("ani_search", "Buscar (flash, zoom, giro...)", s.anim_search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 26.0 }, style: fld_st }, |move q| .SetAnimSearch { query: move q })
+
+        v.row("ani_tags", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            let tnames: [str; 6] = ["Todas", "Flash", "Zoom", "Mov.", "Giro", "3D"]
+            let tids: [u8; 6] = [0u8, 2u8, 3u8, 4u8, 5u8, 6u8]
+            for ti in 0..6u64 {
+                let on = s.anim_tag_filter == tids[ti]
+                let st = v.style(ui.Style { bg: .Some(if on { pal.ink } else { pal.raised }), radius: 4.0, pad: ui.Insets.xy(6.0, 3.0) })
+                v.row_ix(ti, ui.Box { w: .Hug, h: .Hug, style: st }) { mut v =>
+                    v.on_click(.SetAnimTagFilter { tag: tids[ti] })
+                    v.text("t", tnames[ti], v.style(ui.Style { color: .Some(if on { pal.surface } else { pal.ink2 }), font: font_clip() }))
+                }
+            }
+        }
+
+        v.scroll("ani_grid", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            // Custom AI-created catalog animations appear first!
+            if !custom_filtered.is_empty() {
+                v.text("ai_ah", "Catálogo IA (${custom_filtered.len()})", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                for ci in 0..custom_filtered.len() {
+                    let ca = custom_filtered[ci]
+                    let caid = ca.id
+                    let is_act = active_id == caid
+                    let t_st = v.style(ui.Style {
+                        bg: .Some(if is_act { pal.well } else { pal.raised }), hover_bg: .Some(pal.well)
+                        border: if is_act { .Some(pal.crimson) } else { .Some(pal.sand.with_alpha(0.35)) }, border_w: if is_act { 1.5 } else { 1.0 }
+                        radius: 6.0, pad: ui.Insets.xy(8.0, 6.0)
+                    })
+                    v.row_ix(500u64 + ci, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 4.0, style: t_st }) { mut v =>
+                        v.col("al", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                            v.on_click(.SetClipAnimation { id: caid })
+                            v.text("n", ca.name, v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+                            v.text("g", "${ca.easing} · ${ca.created_by}", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                        }
+                        bc_icon_button(mut v, "del_an_${caid}", .Quitar, 11.0, false, false, pal, .DeleteAiAnimation { id: caid })
+                    }
+                }
+            }
+            let total_items = filtered.len() + 1u64
+            let row_i: u64 = 0u64
+            while row_i * 2u64 < total_items {
+                v.row_ix(row_i, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    for c_i in 0..2u64 {
+                        let idx = row_i * 2u64 + c_i
+                        if idx < total_items {
+                            let (aid, nm, tag_lbl): (u8, str, str) = if idx == 0u64 {
+                                (0u8, "Ninguna", "Sin efecto")
+                            } else {
+                                let m = filtered[idx - 1u64]
+                                (m.id, m.name.clone(), m.tag.label())
+                            }
+                            let is_act = active_id == aid
+                            let t_st = v.style(ui.Style {
+                                bg: .Some(if is_act { pal.well } else { pal.raised }), hover_bg: .Some(pal.well)
+                                border: if is_act { .Some(pal.crimson) } else { .None }, border_w: if is_act { 1.5 } else { 0.0 }
+                                radius: 6.0, pad: ui.Insets.xy(8.0, 7.0)
+                            })
+                            v.col_ix(c_i, ui.Box { w: .Fixed { pt: tile_w }, h: .Fixed { pt: 46.0 }, justify: .SpaceBetween, style: t_st }) { mut v =>
+                                v.on_click(.SetClipAnimation { id: aid })
+                                v.text("n", nm, v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+                                v.text("g", tag_lbl, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                            }
+                        }
+                    }
+                }
+                row_i += 1u64
+            }
+        }
+
+        bc_slider_row(mut v, "ani_dur", "Duración", cur_dur_ms.to_f32() / 1000.0, 0.1, 5.0, 0.8, "${fmt_dec1(cur_dur_ms.to_f32() / 1000.0, false)} s", sl_w, pal) { sec =>
+            .SetClipAnimDuration { ms: std.f64.round(sec.to_f64() * 1000.0).to_i64() }
+        }
+    }
+}
+
+/// 1:1 `Color` Quick Inspector (`InsColor.jpg`: 4 sliders + `Automático` + `Igualar con` + LUT + link card to `Color`).
+priv fn draw_inspector_adjust_tab(s: AppState, clip: bc_timeline.Clip, sl_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let g = active_color_graph(s)
+    let p = if g.nodes.len() > 1u64 { g.nodes[1].primary } else { bc_color.PrimaryGrade {} }
+    let lut_nm = if g.nodes.len() >= 5u64 && !g.nodes[4].lut_name.is_empty() {
+        g.nodes[4].lut_name.clone()
+    } else if g.nodes.len() >= 5u64 && !(g.nodes[4].film.stock is .None) {
+        g.nodes[4].film.stock.label()
+    } else { "Sin LUT" }
+    let lut_int = if g.nodes.len() >= 5u64 { g.nodes[4].lut_intensity } else { 1.0 }
+
+    v.scroll("adj_tab", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        // Automático + Igualar con
+        v.row("aj_auto_r", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            bc_button_secondary(mut v, "aj_auto", "Automático", true, pal, .RunAutoColor)
+            let ref_id = if !s.proj.tracks.main.clips.is_empty() { s.proj.tracks.main.clips[0].id } else { clip.id }
+            bc_button_secondary(mut v, "aj_mat", "Igualar con", true, pal, .RunColorMatch { ref_clip_id: ref_id })
+        }
+
+        bc_slider_row(mut v, "aj_exp", "Exposición", p.exposure, -3.0, 3.0, 0.0, fmt_ev(p.exposure), sl_w, pal) { x => .SetExposure { v: x } }
+        bc_slider_row(mut v, "aj_con", "Contraste", p.contrast, 0.25, 2.0, 1.0, fmt_dec2(p.contrast, false), sl_w, pal) { x => .SetContrast { v: x } }
+        bc_slider_row(mut v, "aj_tmp", "Temperatura", p.temp, -100.0, 100.0, 0.0, fmt_int(p.temp, true), sl_w, pal) { x => .SetTemp { v: x } }
+        bc_slider_row(mut v, "aj_sat", "Saturación", p.saturation, 0.0, 2.0, 1.0, fmt_pct(p.saturation * 100.0), sl_w, pal) { x => .SetSaturation { v: x } }
+
+        v.row("lut_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("lt", "Look / LUT: ${lut_nm}", v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+            bc_button_quiet(mut v, "lt_ld", ".cube", false, pal, .ImportCubeLut)
+        }
+        bc_slider_row(mut v, "aj_li", "Intensidad", lut_int * 100.0, 0.0, 100.0, 100.0, fmt_pct(lut_int * 100.0), sl_w, pal) { x => .SetLutIntensity { v: x / 100.0 } }
+        bc_toggle_row(mut v, "aj_sk", "Proteger tono de piel", clip.protect_skin, pal, .ToggleProtectSkin)
+
+        v.row("aj_bot", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            bc_button_secondary(mut v, "aj_all", "Aplicar a todo", true, pal, .ApplyColorToAll)
+            bc_button_secondary(mut v, "aj_sav", "Guardar", true, pal, .SaveClipPreset)
+        }
+
+        // Link card to Color workspace
+        let lk_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 8.0, pad: ui.Insets.all(10.0) })
+        v.row("aj_col_card", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .SpaceBetween, style: lk_st }) { mut v =>
+            v.on_click(.SetWorkspace { ws: .Color })
+            v.col("ac_t", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("h", "Ajuste fino en Color", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                v.text("d", "Ruedas, curvas, HSL y scopes", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+            }
+            draw_bc_icon(mut v, "ac_go", .ChevronRight, 14.0, pal.ink3, false)
+        }
+    }
+}
+
+/// 1:1 `Estilo` Inspector (`InsEstiloGouache.jpg` + `InsEstiloATuManera.jpg`):
+/// All 7 REAL live pixel shaders + `Intensidad` slider + `A tu manera` 4 custom screenprint variants!
+priv fn draw_inspector_style_tab(s: AppState, clip: bc_timeline.Clip, insp_w: f32, sl_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let styles: [(u8, str, str); 8] = [
+        (0u8, "Original", "Sin filtro"),
+        (1u8, "Gouache", "Pincel Kuwahara"),
+        (2u8, "Carbonilla", "Trazo en papel"),
+        (3u8, "Trama", "Semitono impreso"),
+        (4u8, "Serigrafía", "4 tintas planas"),
+        (5u8, "Cianotipo", "Azul de Prusia"),
+        (6u8, "Super 8", "Película cálida"),
+        (7u8, "Térmica", "Mapa infrarrojo"),
+    ]
+    let tile_w = std.f32.max((insp_w - 28.0 - 8.0) * 0.5, 92.0)
+
+    v.scroll("sty_tab", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+        v.text("sh", "Estilos visuales en vivo", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+        let row_i: u64 = 0u64
+        while row_i * 2u64 < 8u64 {
+            v.row_ix(row_i, ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                for ci in 0..2u64 {
+                    let (sid, nm, desc) = styles[row_i * 2u64 + ci]
+                    let on = clip.transform.art_style == sid
+                    let t_st = v.style(ui.Style {
+                        bg: .Some(if on { pal.well } else { pal.raised }), hover_bg: .Some(pal.well)
+                        border: if on { .Some(pal.crimson) } else { .None }, border_w: if on { 1.5 } else { 0.0 }
+                        radius: 6.0, pad: ui.Insets.xy(8.0, 7.0)
+                    })
+                    v.col_ix(ci, ui.Box { w: .Fixed { pt: tile_w }, h: .Fixed { pt: 46.0 }, justify: .SpaceBetween, style: t_st }) { mut v =>
+                        v.on_click(.SetClipArtStyle { style: sid })
+                        v.text("n", nm, v.style(ui.Style { color: .Some(pal.ink), font: font_label() }))
+                        v.text("d", desc, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+                    }
+                }
+            }
+            row_i += 1u64
+        }
+
+        if clip.transform.art_style > 0u8 {
+            bc_slider_row(mut v, "st_int", "Intensidad", clip.transform.art_intensity * 100.0, 0.0, 100.0, 85.0, fmt_pct(clip.transform.art_intensity * 100.0), sl_w, pal) { x =>
+                .SetClipArtIntensity { v: x / 100.0 }
+            }
+        }
+
+        // A tu manera (custom prompt -> 4 variants OR save permanently into AI catalog!)
+        v.text("atm_h", "A tu manera", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+        let fst = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0), font: font_clip() })
+        v.field("atm_p", "Describí el estilo (VHS, cómic, noir...)", s.style_custom_prompt, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: fst }, |move p| .SetStyleCustomPrompt { prompt: move p })
+        v.row("atm_btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            bc_button_secondary(mut v, "atm_go", "4 variantes", true, pal, .GenerateCustomStyleVariants)
+            bc_button_secondary(mut v, "atm_sv", "+ Guardar IA", true, pal, .CreateAiStyle)
+        }
+
+        if !s.ai_catalog.styles.is_empty() {
+            v.text("st_cat_h", "Guardados con IA (${s.ai_catalog.styles.len()})", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+            for ci in 0..s.ai_catalog.styles.len() {
+                let cs = s.ai_catalog.styles[ci]
+                let csid = cs.id
+                let on = clip.transform.art_style == csid
+                let cst = v.style(ui.Style {
+                    bg: .Some(if on { pal.well } else { pal.raised }), hover_bg: .Some(pal.well)
+                    border: if on { .Some(pal.crimson) } else { .Some(pal.sand.with_alpha(0.35)) }, border_w: if on { 1.5 } else { 1.0 }
+                    radius: 6.0, pad: ui.Insets.xy(8.0, 6.0)
+                })
+                v.row_ix(700u64 + ci, ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, gap: 4.0, style: cst }) { mut v =>
+                    v.col("sl", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                        v.on_click(.SetClipArtStyle { style: csid })
+                        v.text("n", cs.name, v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+                        v.text("d", cs.created_by, v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                    }
+                    bc_icon_button(mut v, "del_st_${csid}", .Quitar, 11.0, false, false, pal, .DeleteAiStyle { id: csid })
+                }
+            }
+        }
+
+        if s.style_custom_ready || clip.transform.art_style >= 8u8 {
+            let vnames: [str; 4] = ["Tinta y mar", "Óxido y papel", "Noche cobalto", "Grafito y arena"]
+            v.row("atm_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                draw_atm_chip(8u8, vnames[0], clip.transform.art_style == 8u8, mut v, pal)
+                draw_atm_chip(9u8, vnames[1], clip.transform.art_style == 9u8, mut v, pal)
+            }
+            v.row("atm_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                draw_atm_chip(10u8, vnames[2], clip.transform.art_style == 10u8, mut v, pal)
+                draw_atm_chip(11u8, vnames[3], clip.transform.art_style == 11u8, mut v, pal)
+            }
+        }
+    }
+}
+
+priv fn draw_atm_chip(sid: u8, name: str, on: bool, mut v: ui.View<Msg>, pal: Palette) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { pal.well } else { pal.raised }), hover_bg: .Some(pal.well)
+        border: if on { .Some(pal.crimson) } else { .None }, border_w: if on { 1.5 } else { 0.0 }
+        radius: 6.0, pad: ui.Insets.xy(8.0, 7.0)
+    })
+    v.col("atm_${sid}", ui.Box { w: .Fill, h: .Hug, style: st }) { mut v =>
+        v.on_click(.SetClipArtStyle { style: sid })
+        v.text("n", name, v.style(ui.Style { color: .Some(pal.ink), font: font_clip() }))
+    }
+}
+
+priv fn draw_seg_pill(key: str, label: str, active: bool, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style { bg: .Some(if active { pal.surface } else { ui.Color.clear() }), radius: 5.0 })
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("t", label, v.style(ui.Style { color: .Some(if active { pal.ink } else { pal.ink3 }), font: font_clip() }))
+    }
+}
+
+/// Real Right-Click Clip Context Menu (all Video/Audio/Title actions + Command Palette shortcut!).
+pub fn draw_clip_context_menu(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let win_w = std.f32.max(v.width(), 1020.0)
+    let win_h = std.f32.max(v.height(), 640.0)
+    let menu_w: f32 = 256.0
+    let menu_h: f32 = 472.0
+    let mx = std.f32.clamp(s.ctx_menu_x, 12.0, std.f32.max(12.0, win_w - menu_w - 16.0))
+    let my = std.f32.clamp(s.ctx_menu_y, 44.0, std.f32.max(44.0, win_h - menu_h - 16.0))
+    let has_clip = selected_or_active_clip(s) is .Some(_)
+    let is_dis = if selected_or_active_clip(s) is .Some(c) { c.disabled } else { false }
+    let has_paste = s.copied_clip is .Some(_)
+    let has_attrs = s.copied_attrs is .Some(_)
+
+    let back_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), overlay: true, blocks_input: true })
+    v.stack("ctx_back", ui.Box { w: .Fill, h: .Fill, style: back_st }) { mut v =>
+        v.on_click(.CloseContextMenu)
+        let pos_st = v.style(ui.Style { pad: ui.Insets { left: mx, top: my, right: 0.0, bottom: 0.0 } })
+        v.col("ctx_pos", ui.Box { w: .Hug, h: .Hug, style: pos_st }) { mut v =>
+            let box_st = v.style(ui.Style { bg: .Some(pal.surface), border: .Some(pal.line), border_w: 1.0, radius: 9.0, pad: ui.Insets.xy(6.0, 6.0), overlay: true })
+            v.col("ctx_box", ui.Box { w: .Fixed { pt: menu_w }, h: .Hug, gap: 1.0, style: box_st }) { mut v =>
+                draw_ctx_item("cx_cp", "Copiar", "⌘C", !has_clip, false, mut v, pal, .CopyClip)
+                draw_ctx_item("cx_ct", "Cortar", "⌘X", !has_clip, false, mut v, pal, .CutClip)
+                draw_ctx_item("cx_ps", "Pegar en cursor", "⌘V", !has_paste, false, mut v, pal, .PasteClip)
+                draw_ctx_item("cx_dp", "Duplicar", "⌘D", !has_clip, false, mut v, pal, .DuplicateClip)
+                draw_ctx_item("cx_ca", "Copiar atributos", "⇧⌘C", !has_clip, false, mut v, pal, .CopyAttributes)
+                draw_ctx_item("cx_pa", "Pegar atributos", "⇧⌘V", !has_attrs, false, mut v, pal, .PasteAttributes)
+                draw_ctx_item("cx_dl", "Eliminar", "⌫", !has_clip, true, mut v, pal, .DeleteSelected)
+                v.rect("cx_s1", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(pal.line) }) })
+                draw_ctx_item("cx_sc", "Separar por escenas", "", !has_clip, false, mut v, pal, .SplitScenes)
+                draw_ctx_item("cx_cr", "Recortar el cuadro", "", !has_clip, false, mut v, pal, .EnterCropMode)
+                draw_ctx_item("cx_bg", "Quitar el fondo (IA)", "", !has_clip, false, mut v, pal, .SetClipBgMode { mode: 1u8 })
+                draw_ctx_item("cx_fz", "Congelar fotograma", "F", !has_clip, false, mut v, pal, .FreezeFrame)
+                draw_ctx_item("cx_rv", "Invertir clip", "", !has_clip, false, mut v, pal, .ToggleClipReversed)
+                draw_ctx_item("cx_ea", "Extraer audio", "", !has_clip, false, mut v, pal, .ExtractAudio)
+                draw_ctx_item("cx_sb", "Generar subtítulos (Whisper)", "", false, false, mut v, pal, .GenerateSubtitlesFromA1)
+                v.rect("cx_s2", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(pal.line) }) })
+                draw_ctx_item("cx_cm", "Crear clip combinado", "⌥G", !has_clip, false, mut v, pal, .CreateCompoundClip)
+                draw_ctx_item("cx_ds", if is_dis { "Activar el clip" } else { "Desactivar el clip" }, "V", !has_clip, false, mut v, pal, .ToggleClipDisabled)
+                draw_ctx_item("cx_rp", "Reemplazar el clip...", "", !has_clip, false, mut v, pal, .ReplaceClipMedia)
+                draw_ctx_item("cx_rl", "Restaurar LUT y color", "", !has_clip, false, mut v, pal, .ResetClipLut)
+                draw_ctx_item("cx_al", "Todas las acciones...", "⌘K", false, false, mut v, pal, .OpenCmdPalette)
+            }
+        }
+    }
+}
+
+priv fn draw_ctx_item(key: str, label: str, shortcut: str, disabled: bool, danger: bool, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        hover_bg: if disabled { .None } else { .Some(pal.raised) }
+        radius: 5.0
+        pad: ui.Insets.xy(10.0, 5.0)
+    })
+    let ink = if disabled { pal.ink3.with_alpha(0.35) } else if danger { pal.signal } else { pal.ink }
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, justify: .SpaceBetween, style: st }) { mut v =>
+        if !disabled { v.on_click(move msg) }
+        v.text("l", label, v.style(ui.Style { color: .Some(ink), font: font_clip() }))
+        if !shortcut.is_empty() {
+            v.text("s", shortcut, v.style(ui.Style { color: .Some(pal.ink3), font: font_ruler() }))
+        }
+    }
+}

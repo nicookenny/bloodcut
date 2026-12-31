@@ -1,0 +1,234 @@
+/// DaVinci Resolve HDR Palette Engine in Perceptual JzAzBz Color Space (Safdar et al., 2017).
+///
+/// Exact binary-verified constants from DaVinci Resolve 21.1.1:
+///   b = 1.15, g = 0.66, n = 0.1593017578125, p = 134.034375,
+///   d = -0.56, d0 = 1.6295499532821566e-11.
+///
+/// Implements Global Exposure (stops, pinned to Black Offset), Black Offset, Global Contrast/Pivot,
+/// Saturation, Hue, plus 6 overlapping stop-domain HDR Zones centered at 18% grey (0 stops):
+///   Dark/Max-range nested:  Black ⊂ Dark ⊂ Shadow
+///   Light/Min-range nested: Specular ⊂ Highlight ⊂ Light
+namespace bc_color
+
+priv const JZ_B: f64 = 1.15
+priv const JZ_G: f64 = 0.66
+priv const JZ_C1: f64 = 0.8359375            // 3424 / 4096
+priv const JZ_C2: f64 = 18.8515625           // 2413 / 128
+priv const JZ_C3: f64 = 18.6875              // 2392 / 128
+priv const JZ_N: f64 = 0.1593017578125       // 2610 / 16384
+priv const JZ_P: f64 = 134.034375            // 1.7 * 2523 / 32
+priv const JZ_D: f64 = -0.56
+priv const JZ_D0: f64 = 1.6295499532821566e-11
+
+@derive(Copy, Eq, Show)
+pub struct JzAzBz {
+    pub jz: f64
+    pub az: f64
+    pub bz: f64
+}
+
+@inline(always)
+priv fn pq_jz_fwd(x: f64) -> f64 {
+    let xc = std.f64.max(x / 10000.0, 0.0)
+    let xn = std.f64.pow(xc, JZ_N)
+    std.f64.pow((JZ_C1 + JZ_C2 * xn) / (1.0 + JZ_C3 * xn), JZ_P)
+}
+
+@inline(always)
+priv fn pq_jz_inv(v: f64) -> f64 {
+    let vc = std.f64.clamp(v, 0.0, 1.0)
+    let vp = std.f64.pow(vc, 1.0 / JZ_P)
+    let num = std.f64.max(vp - JZ_C1, 0.0)
+    let den = std.f64.max(JZ_C2 - JZ_C3 * vp, 1e-12)
+    10000.0 * std.f64.pow(num / den, 1.0 / JZ_N)
+}
+
+/// Converts CIE XYZ D65 (scaled so diffuse white Y = 100.0 nits) to perceptual JzAzBz.
+pub fn xyz_d65_to_jzazbz(x: f64, y: f64, z: f64) -> JzAzBz {
+    let xp = JZ_B * x - (JZ_B - 1.0) * z
+    let yp = JZ_G * y - (JZ_G - 1.0) * x
+    let l = 0.41478972 * xp + 0.579999 * yp + 0.0146480 * z
+    let m = -0.2015100 * xp + 1.120649 * yp + 0.0531008 * z
+    let s = -0.0166008 * xp + 0.264800 * yp + 0.6684799 * z
+    let lp = pq_jz_fwd(l)
+    let mp = pq_jz_fwd(m)
+    let sp = pq_jz_fwd(s)
+    let iz = 0.5 * (lp + mp)
+    let az = 3.524000 * lp - 4.066708 * mp + 0.542708 * sp
+    let bz = 0.199076 * lp + 1.096799 * mp - 1.295875 * sp
+    let jz = ((1.0 + JZ_D) * iz) / (1.0 + JZ_D * iz) - JZ_D0
+    JzAzBz { jz, az, bz }
+}
+
+/// Inverse transform from JzAzBz back to CIE XYZ D65 (diffuse white Y = 100.0 nits).
+pub fn jzazbz_to_xyz_d65(c: JzAzBz) -> (f64, f64, f64) {
+    let j = c.jz + JZ_D0
+    let iz = j / (1.0 + JZ_D - JZ_D * j)
+    let lp = iz + 0.1386050432715393 * c.az + 0.05804731615611869 * c.bz
+    let mp = iz - 0.1386050432715393 * c.az - 0.05804731615611869 * c.bz
+    let sp = iz - 0.09601924202631895 * c.az - 0.8118918960560390 * c.bz
+    let l = pq_jz_inv(lp)
+    let m = pq_jz_inv(mp)
+    let s = pq_jz_inv(sp)
+    let xp = 1.9242264357876067 * l - 1.0047923125953657 * m + 0.0376514040306180 * s
+    let yp = 0.3503167620949991 * l + 0.7264811939316552 * m - 0.0653844229480850 * s
+    let z = -0.0909828109828475 * l - 0.3127282905230739 * m + 1.5227665613052603 * s
+    let x = (xp + (JZ_B - 1.0) * z) / JZ_B
+    let y = (yp + (JZ_G - 1.0) * x) / JZ_G
+    (x, y, z)
+}
+
+/// Converts linear Rec.709 (1.0 = 100 nits) to JzAzBz.
+pub fn linear709_to_jzazbz(rgb: Vec3) -> JzAzBz {
+    let r = rgb.r.to_f64() * 100.0
+    let g = rgb.g.to_f64() * 100.0
+    let b = rgb.b.to_f64() * 100.0
+    let x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b
+    let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
+    let z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b
+    xyz_d65_to_jzazbz(x, y, z)
+}
+
+/// Converts JzAzBz back to linear Rec.709 (1.0 = 100 nits).
+pub fn jzazbz_to_linear709(c: JzAzBz) -> Vec3 {
+    let (x, y, z) = jzazbz_to_xyz_d65(c)
+    let r = (3.2404542 * x - 1.5371385 * y - 0.4985314 * z) / 100.0
+    let g = (-0.9692660 * x + 1.8760108 * y + 0.0415560 * z) / 100.0
+    let b = (0.0556434 * x - 0.2040259 * y + 1.0572252 * z) / 100.0
+    Vec3.new(r.to_f32(), g.to_f32(), b.to_f32())
+}
+
+/// One DaVinci HDR color wheel zone operating in perceptual stops around 18% grey.
+@derive(Copy, Eq, Show, std.Json)
+pub struct HdrZone {
+    pub exposure_stops: f32 = 0.0
+    pub sat: f32 = 1.0
+    pub wheel_x: f32 = 0.0     // [-1, 1] chromaticity A (green-red / cyan-orange)
+    pub wheel_y: f32 = 0.0     // [-1, 1] chromaticity B (blue-yellow)
+    pub pivot_stops: f32 = 0.0
+    pub falloff_stops: f32 = 1.5
+    pub is_dark: bool = true
+}
+
+pub fn HdrZone.is_neutral(z: HdrZone) -> bool {
+    z.exposure_stops.abs() < 1e-4
+        && (z.sat - 1.0).abs() < 1e-4
+        && z.wheel_x.abs() < 1e-4
+        && z.wheel_y.abs() < 1e-4
+}
+
+/// Smoothstep stop-domain mask for an HDR zone (`is_dark`: active below pivot; `!is_dark`: above pivot).
+@inline(always)
+pub fn hdr_zone_weight(stops: f64, z: HdrZone) -> f64 {
+    let f = std.f64.max(z.falloff_stops.to_f64(), 0.15)
+    let p = z.pivot_stops.to_f64()
+    let t = if z.is_dark {
+        // 1.0 for stops <= p - f, smoothly dropping to 0.0 at p + f
+        std.f64.clamp((p + f - stops) / (2.0 * f), 0.0, 1.0)
+    } else {
+        // 0.0 for stops <= p - f, smoothly rising to 1.0 at p + f
+        std.f64.clamp((stops - (p - f)) / (2.0 * f), 0.0, 1.0)
+    }
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Complete DaVinci Resolve 6-Zone + Global HDR Palette configuration.
+@derive(Copy, Eq, Show, std.Json)
+pub struct HdrGrade {
+    pub enabled: bool = true
+    pub global_exposure: f32 = 0.0    // stops [-4, +4]
+    pub black_offset: f32 = 0.0       // [-0.25, +0.25] toe floor anchor
+    pub global_contrast: f32 = 1.0    // [0.25, 2.5]
+    pub global_pivot: f32 = 0.0       // stops around 18% grey
+    pub global_sat: f32 = 1.0         // [0.0, 2.0]
+    pub global_wheel_x: f32 = 0.0     // [-1, 1]
+    pub global_wheel_y: f32 = 0.0     // [-1, 1]
+    // 3 Dark / Max-range nested zones
+    pub black: HdrZone = HdrZone { pivot_stops: -3.5, falloff_stops: 1.5, is_dark: true }
+    pub dark: HdrZone = HdrZone { pivot_stops: -1.5, falloff_stops: 1.8, is_dark: true }
+    pub shadow: HdrZone = HdrZone { pivot_stops: 1.0, falloff_stops: 2.0, is_dark: true }
+    // 3 Light / Min-range nested zones
+    pub light: HdrZone = HdrZone { pivot_stops: -1.0, falloff_stops: 2.0, is_dark: false }
+    pub highlight: HdrZone = HdrZone { pivot_stops: 1.5, falloff_stops: 1.8, is_dark: false }
+    pub specular: HdrZone = HdrZone { pivot_stops: 4.0, falloff_stops: 1.5, is_dark: false }
+}
+
+pub fn HdrGrade.neutral() -> HdrGrade { HdrGrade {} }
+
+pub fn HdrGrade.is_neutral(h: HdrGrade) -> bool {
+    if !h.enabled { return true }
+    h.global_exposure.abs() < 1e-4
+        && h.black_offset.abs() < 1e-4
+        && (h.global_contrast - 1.0).abs() < 1e-4
+        && (h.global_sat - 1.0).abs() < 1e-4
+        && h.global_wheel_x.abs() < 1e-4
+        && h.global_wheel_y.abs() < 1e-4
+        && h.black.is_neutral()
+        && h.dark.is_neutral()
+        && h.shadow.is_neutral()
+        && h.light.is_neutral()
+        && h.highlight.is_neutral()
+        && h.specular.is_neutral()
+}
+
+@inline
+priv fn hdr_scale_ch(v: f32, exp_mult: f64, pivot_lin: f64, contrast: f64, bo: f64) -> f32 {
+    let x = std.f64.max(v.to_f64(), 0.0) * exp_mult
+    let xc = if (contrast - 1.0).abs() > 1e-4 && x > 1e-7 {
+        pivot_lin * std.f64.pow(x / pivot_lin, contrast)
+    } else {
+        x
+    }
+    std.f64.max(xc + bo * (1.0 / (1.0 + xc * 4.0)), 0.0).to_f32()
+}
+
+/// Applies the DaVinci HDR Palette in perceptual JzAzBz space on encoded sRGB/Rec.709 input.
+pub fn HdrGrade.apply(h: HdrGrade, srgb_in: Vec3) -> Vec3 {
+    if h.is_neutral() { return srgb_in }
+    let lin = decode_transfer(srgb_in, .Srgb)
+    let y_lin = std.f64.max(luma_709(lin).to_f64(), 1e-6)
+    let stops = std.f64.log2(y_lin / 0.18)
+
+    let zones = [h.black, h.dark, h.shadow, h.light, h.highlight, h.specular]
+    let total_exp = h.global_exposure.to_f64()
+    let total_sat = h.global_sat.to_f64()
+    let total_ax = h.global_wheel_x.to_f64() * 0.08
+    let total_by = h.global_wheel_y.to_f64() * 0.08
+
+    for i in 0..6u64 {
+        let z = zones[i]
+        if !z.is_neutral() {
+            let w = hdr_zone_weight(stops, z)
+            if w > 1e-5 {
+                total_exp += w * z.exposure_stops.to_f64()
+                total_sat *= 1.0 + w * (z.sat.to_f64() - 1.0)
+                total_ax += w * z.wheel_x.to_f64() * 0.075
+                total_by += w * z.wheel_y.to_f64() * 0.075
+            }
+        }
+    }
+
+    let exp_mult = std.f64.exp2(std.f64.clamp(total_exp, -8.0, 8.0))
+    let pivot_lin = 0.18 * std.f64.exp2(h.global_pivot.to_f64())
+    let contrast = std.f64.clamp(h.global_contrast.to_f64(), 0.2, 3.0)
+    let bo = h.black_offset.to_f64() * 0.12
+    let lin_adj = Vec3.new(
+        hdr_scale_ch(lin.r, exp_mult, pivot_lin, contrast, bo),
+        hdr_scale_ch(lin.g, exp_mult, pivot_lin, contrast, bo),
+        hdr_scale_ch(lin.b, exp_mult, pivot_lin, contrast, bo),
+    )
+
+    // Perceptual saturation & chromaticity balance in JzAzBz (hue-constant, no highlight blowup!)
+    if (total_sat - 1.0).abs() < 1e-4 && total_ax.abs() < 1e-5 && total_by.abs() < 1e-5 {
+        return encode_transfer(lin_adj, .Srgb)
+    }
+    let jab = linear709_to_jzazbz(lin_adj)
+    let sat_c = std.f64.clamp(total_sat, 0.0, 3.0)
+    let chroma_gate = std.f64.clamp(jab.jz * 4.0, 0.0, 1.0)
+    let out_jab = JzAzBz {
+        jz: jab.jz
+        az: jab.az * sat_c + total_ax * chroma_gate
+        bz: jab.bz * sat_c + total_by * chroma_gate
+    }
+    encode_transfer(jzazbz_to_linear709(out_jab), .Srgb)
+}

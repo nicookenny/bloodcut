@@ -1,0 +1,188 @@
+/// Secondary Isolation Engine: DaVinci Trapezoidal HSL/RGB/Luma Qualifier,
+/// Power Windows (Circle, Linear/Rect, Gradient with Softness & Invert),
+/// and CapCut Chroma2-inspired Chroma Key with Generalized Hue-Rotated Spill Suppression.
+namespace bc_color
+
+/// DaVinci-style separable trapezoidal HSL/RGB/Luma Qualifier.
+@derive(Copy, Eq, Show, std.Json)
+pub struct HslQualifier {
+    pub enabled: bool = false
+    pub use_hue: bool = true
+    pub hue_center: f32 = 30.0     // degrees [0, 360) (default ~skin orange)
+    pub hue_width: f32 = 40.0      // degrees [0, 360]
+    pub hue_soft: f32 = 20.0       // degrees [0, 180]
+    pub use_sat: bool = true
+    pub sat_low: f32 = 0.10        // [0, 1]
+    pub sat_high: f32 = 1.00       // [0, 1]
+    pub sat_soft: f32 = 0.10       // [0, 0.5]
+    pub use_lum: bool = true
+    pub lum_low: f32 = 0.05        // [0, 1]
+    pub lum_high: f32 = 0.95       // [0, 1]
+    pub lum_soft: f32 = 0.10       // [0, 0.5]
+    pub black_clip: f32 = 0.0      // Matte Finesse lift [0, 0.5]
+    pub white_clip: f32 = 1.0      // Matte Finesse gain [0.5, 1.0]
+    pub invert: bool = false
+}
+
+pub fn HslQualifier.disabled() -> HslQualifier { HslQualifier { enabled: false } }
+
+@inline
+priv fn soft_band(v: f32, lo: f32, hi: f32, soft: f32) -> f32 {
+    let s = std.f32.max(soft, 1e-4)
+    let up = if v >= lo { 1.0 } else { std.f32.clamp(1.0 - (lo - v) / s, 0.0, 1.0) }
+    let dn = if v <= hi { 1.0 } else { std.f32.clamp(1.0 - (v - hi) / s, 0.0, 1.0) }
+    let a = up * dn
+    a * a * (3.0 - 2.0 * a)
+}
+
+/// Evaluates the qualifier matte in `[0, 1]` for pixel `c`.
+pub fn HslQualifier.eval_matte(q: HslQualifier, c: Vec3) -> f32 {
+    if !q.enabled { return 1.0 }
+    let (h0, s0, l0) = rgb_to_hsl(c.clamp01())
+    let alpha: f32 = 1.0
+    if q.use_hue {
+        let deg = h0 * 360.0
+        let diff = (deg - q.hue_center).abs()
+        let d = if diff > 180.0 { 360.0 - diff } else { diff }
+        let half_w = q.hue_width * 0.5
+        let h_a = if d <= half_w {
+            1.0
+        } else {
+            let t = std.f32.clamp(1.0 - (d - half_w) / std.f32.max(q.hue_soft, 1e-3), 0.0, 1.0)
+            t * t * (3.0 - 2.0 * t)
+        }
+        alpha *= h_a
+    }
+    if q.use_sat {
+        alpha *= soft_band(s0, q.sat_low, q.sat_high, q.sat_soft)
+    }
+    if q.use_lum {
+        let y = luma_709(c.clamp01())
+        alpha *= soft_band(y, q.lum_low, q.lum_high, q.lum_soft)
+    }
+    // Matte Finesse Black/White Clip
+    let span = std.f32.max(q.white_clip - q.black_clip, 1e-4)
+    let fined = std.f32.clamp((alpha - q.black_clip) / span, 0.0, 1.0)
+    if q.invert { 1.0 - fined } else { fined }
+}
+
+/// DaVinci Resolve Power Window shape kind.
+@derive(Copy, Eq, Hash, Show, std.Json)
+pub enum WindowShape {
+    None
+    Circle
+    LinearRect
+    Gradient
+}
+
+/// DaVinci Power Window spatial mask with aspect, rotation, softness, opacity, and invert.
+@derive(Copy, Eq, Show, std.Json)
+pub struct PowerWindow {
+    pub shape: WindowShape = .None
+    pub cx: f32 = 0.5           // normalized [0, 1]
+    pub cy: f32 = 0.5
+    pub rx: f32 = 0.30          // half-width
+    pub ry: f32 = 0.30          // half-height
+    pub rotation_deg: f32 = 0.0
+    pub softness: f32 = 0.15    // feather width [0.001, 0.8]
+    pub opacity: f32 = 1.0
+    pub invert: bool = false
+}
+
+pub fn PowerWindow.none() -> PowerWindow { PowerWindow { shape: .None } }
+
+/// Evaluates the Power Window matte at normalized image coordinate `(u, v)` in `[0, 1]`.
+pub fn PowerWindow.eval_matte(w: PowerWindow, u: f32, v: f32, aspect: f32) -> f32 {
+    if w.shape is .None { return 1.0 }
+    let dx = (u - w.cx) * aspect
+    let dy = v - w.cy
+    let rad = (w.rotation_deg * 3.14159265 / 180.0).to_f64()
+    let cs = std.f64.cos(rad).to_f32()
+    let sn = std.f64.sin(rad).to_f32()
+    let lx = dx * cs + dy * sn
+    let ly = -dx * sn + dy * cs
+    let soft = std.f32.max(w.softness, 0.002)
+
+    let dist: f32 = match w.shape {
+        .None => -1.0
+        .Circle => {
+            let nx = lx / std.f32.max(w.rx * aspect, 0.005)
+            let ny = ly / std.f32.max(w.ry, 0.005)
+            std.f32.sqrt(nx * nx + ny * ny) - 1.0
+        }
+        .LinearRect => {
+            let hx = std.f32.max(w.rx * aspect, 0.005)
+            let hy = std.f32.max(w.ry, 0.005)
+            let qx = lx.abs() - hx
+            let qy = ly.abs() - hy
+            let out_d = std.f32.sqrt(std.f32.max(qx, 0.0) * std.f32.max(qx, 0.0) + std.f32.max(qy, 0.0) * std.f32.max(qy, 0.0))
+            let in_d = std.f32.min(std.f32.max(qx, qy), 0.0)
+            (out_d + in_d) / std.f32.max(std.f32.min(hx, hy), 0.01)
+        }
+        .Gradient => {
+            // Half-plane along rotated Y axis
+            ly / soft
+        }
+    }
+
+    let raw = match w.shape {
+        .Gradient => {
+            let t = std.f32.clamp(0.5 - dist * 0.5, 0.0, 1.0)
+            t * t * (3.0 - 2.0 * t)
+        }
+        _ => {
+            let t = std.f32.clamp(1.0 - (dist + soft * 0.5) / soft, 0.0, 1.0)
+            t * t * (3.0 - 2.0 * t)
+        }
+    }
+    let m = if w.invert { 1.0 - raw } else { raw }
+    std.f32.clamp(m * w.opacity, 0.0, 1.0)
+}
+
+/// CapCut Chroma2-inspired Chroma Keyer with Generalized Hue-Rotated Spill Suppression.
+@derive(Copy, Eq, Show, std.Json)
+pub struct ChromaKey {
+    pub enabled: bool = false
+    pub key_color: Vec3 = Vec3 { r: 0.0, g: 0.85, b: 0.15 } // green screen default
+    pub tolerance: f32 = 0.25       // [0, 1]
+    pub softness: f32 = 0.15        // [0, 1]
+    pub spill_suppress: f32 = 0.65  // [0, 1]
+}
+
+pub fn ChromaKey.disabled() -> ChromaKey { ChromaKey { enabled: false } }
+
+/// Returns `(despilled_rgb, foreground_alpha)` in `[0, 1]`.
+pub fn ChromaKey.apply(ck: ChromaKey, c_in: Vec3) -> (Vec3, f32) {
+    if !ck.enabled { return (c_in, 1.0) }
+    let c = c_in.clamp01()
+    // BT.601 YCbCr chroma distance
+    let cb = -0.168736 * c.r - 0.331264 * c.g + 0.500000 * c.b
+    let cr =  0.500000 * c.r - 0.418688 * c.g - 0.081312 * c.b
+    let kcb = -0.168736 * ck.key_color.r - 0.331264 * ck.key_color.g + 0.500000 * ck.key_color.b
+    let kcr =  0.500000 * ck.key_color.r - 0.418688 * ck.key_color.g - 0.081312 * ck.key_color.b
+    let dist = std.f32.sqrt((cb - kcb) * (cb - kcb) + (cr - kcr) * (cr - kcr))
+    let tol = std.f32.max(ck.tolerance * 0.5, 0.01)
+    let soft = std.f32.max(ck.softness * 0.4, 0.005)
+    let t = std.f32.clamp((dist - tol) / soft, 0.0, 1.0)
+    let alpha = t * t * (3.0 - 2.0 * t)
+
+    // Generalized hue-rotated spill suppression (rotates key hue to green 1/3, clips G spill, preserves luma, rotates back)
+    if ck.spill_suppress <= 1e-4 {
+        return (c, alpha)
+    }
+    let (kh, _, _) = rgb_to_hsl(ck.key_color.clamp01())
+    let shift = (1.0 / 3.0) - kh
+    let (ph, ps, pl) = rgb_to_hsl(c)
+    let rot = hsl_to_rgb(ph + shift, ps, pl)
+    let max_rb = std.f32.max(rot.r, rot.b)
+    let min_rb = std.f32.min(rot.r, rot.b)
+    let limit = (max_rb - min_rb) * 0.9 * max_rb + min_rb
+    let clipped_g = std.f32.min(rot.g, limit)
+    let y_orig = luma_709(rot)
+    let desp_rot = Vec3.new(rot.r, rot.g * (1.0 - ck.spill_suppress) + clipped_g * ck.spill_suppress, rot.b)
+    let y_new = luma_709(desp_rot)
+    let dy = y_orig - y_new
+    let luma_kept = Vec3.new(desp_rot.r + dy, desp_rot.g + dy, desp_rot.b + dy).clamp01()
+    let (dh, ds, dl) = rgb_to_hsl(luma_kept)
+    (hsl_to_rgb(dh - shift, ds, dl), alpha)
+}

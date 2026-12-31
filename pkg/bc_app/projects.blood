@@ -1,0 +1,608 @@
+/// BloodCut 1:1 `Inicio` (Recientes / Plantillas / Borradores CapCut, Buscar, Opciones menu,
+/// Inline Rename, Eliminar alertdialog), `Nuevo proyecto` Modal, On-Disk `.bcut` Persistence,
+/// and Complete 5-Tab `Preferencias` Modal (`Apariencia`, `Rendimiento`, `Color`, `Audio`, `Atajos`).
+namespace bc_app
+
+@derive(Eq, Show)
+pub struct ProjectSummary {
+    pub id: str
+    pub name: str
+    pub path: str
+    pub aspect: bc_timeline.AspectRatio
+    pub fps: bc_time.FrameRate
+    pub duration_ms: i64
+    pub thumb_scene: u32
+    pub clip_count: u64
+}
+
+pub fn projects_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    "${home}/.bloodcut/projects"
+}
+
+priv fn slugify_name(name: str, salt: u64) -> str {
+    let raw: [u8] = name
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 12u64)
+    for i in 0..raw.len() {
+        let b = raw[i]
+        if (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) { out.push_byte(b) }
+        else if b >= 65u8 && b <= 90u8 { out.push_byte(b + 32u8) }
+        else if b == 32u8 || b == 45u8 || b == 95u8 { out.push_byte(95u8) }
+    }
+    let base = out.to_str() ?? "proyecto"
+    if base.is_empty() { "proyecto_${salt}" } else { "${base}_${salt}" }
+}
+
+pub fn save_project_file(proj: bc_timeline.Project, id: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let dir = projects_dir()
+    let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => () }
+    let path = "${dir}/${id}.bcut"
+    let json = bc_timeline.project_to_json(proj)
+    let _ = try { std.sys.write_text(path, json)? } catch { std.sys.IoError { .. } => () }
+    path
+}
+
+pub fn parse_project_opt(txt: str) -> Option<bc_timeline.Project> {
+    try { .Some(bc_timeline.project_from_json(txt)?) } catch { _ => .None }
+}
+
+pub fn parse_capcut_opt(txt: str) -> Option<bc_timeline.Project> {
+    try { .Some(bc_timeline.import_capcut_draft_json(txt)?) } catch { _ => .None }
+}
+
+pub fn load_project_catalog() -> Vec<ProjectSummary> needs { std.sys.Fs, std.sys.Env } {
+    let dir = projects_dir()
+    let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => () }
+    let out: Vec<ProjectSummary> = []
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => [] }
+    for i in 0..entries.len() {
+        let fname = entries[i].name
+        if !fname.ends_with(".bcut") { continue }
+        let full = "${dir}/${fname}"
+        let txt = try { std.sys.Fs.read_text(full)? } catch { _ => "" }
+        if txt.is_empty() { continue }
+        if parse_project_opt(txt) is .Some(p) {
+            let id = fname[0u64..fname.len() - 5u64].clone()
+            let sc: u32 = if !p.assets.is_empty() { p.assets[0].synthetic_scene % 6u32 } else { 4u32 }
+            out.push(ProjectSummary {
+                id, name: p.name.clone(), path: full, aspect: p.aspect, fps: p.fps
+                duration_ms: p.duration().to_ms(), thumb_scene: sc, clip_count: p.tracks.main.clips.len()
+            })
+        }
+    }
+    if out.is_empty() {
+        let demo = bc_timeline.Project.rompiente_demo()
+        let demo_path = save_project_file(demo, "rompiente_corte_03")
+        out.push(ProjectSummary {
+            id: "rompiente_corte_03", name: demo.name.clone(), path: demo_path
+            aspect: demo.aspect, fps: demo.fps, duration_ms: demo.duration().to_ms()
+            thumb_scene: 0u32, clip_count: demo.tracks.main.clips.len()
+        })
+    }
+    out
+}
+
+pub fn create_and_save_project(
+    name: str, aspect: bc_timeline.AspectRatio, fps: bc_time.FrameRate,
+    is_4k: bool, dwg_managed: bool, from_demo: bool, salt: u64,
+) -> (str, bc_timeline.Project) needs { std.sys.Fs, std.sys.Env } {
+    let proj = if from_demo {
+        let d = bc_timeline.Project.rompiente_demo()
+        d.name = name.clone(); d.aspect = aspect; d.fps = fps; d.is_4k = is_4k; d.dwg_managed = dwg_managed
+        d
+    } else {
+        bc_timeline.Project.new_empty(name.clone(), aspect, fps, is_4k, dwg_managed)
+    }
+    let id = slugify_name(name, salt)
+    let _ = save_project_file(proj, id)
+    (id, move proj)
+}
+
+priv fn hub_matches_search(name: str, q: str) -> bool {
+    if q.is_empty() { return true }
+    let hb: [u8] = name; let nb: [u8] = q
+    if nb.len() > hb.len() { return false }
+    let limit = hb.len() - nb.len() + 1u64
+    for i in 0..limit {
+        let ok = true
+        for j in 0..nb.len() {
+            let a = hb[i + j]; let b = nb[j]
+            let al = if a >= 65u8 && a <= 90u8 { a + 32u8 } else { a }
+            let bl = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+            if al != bl { ok = false; break }
+        }
+        if ok { return true }
+    }
+    false
+}
+
+/// Complete 1:1 BloodCut **Inicio** Screen matching `Inicio.dc.html`.
+pub fn draw_projects_hub(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let win_w = std.f32.max(v.width(), 1020.0)
+    let card_w = std.f32.clamp((win_w - 16.0 - 48.0 - 36.0) / 3.0, 260.0, 420.0)
+    let tpl_w = std.f32.clamp((win_w - 16.0 - 48.0 - 48.0) / 4.0, 210.0, 310.0)
+
+    v.col("hub_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        // Top Bar: macOS traffic-light safe inset (`left: 74.0`) + Symbol + BLOODCUT | Buscar + Gear + Nuevo proyecto
+        let bar_st = v.style(ui.Style { pad: ui.Insets { left: 74.0, top: 0.0, right: 6.0, bottom: 0.0 } })
+        v.row("hub_top", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
+            v.row("hub_brand", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                draw_brand_symbol(mut v, "hub_sym", 22.0, pal)
+                v.text("hub_wm", "BLOODCUT", v.style(ui.Style { color: .Some(pal.ink), font: ui.Font.sized(18.0, ui.FACE_BOLD) }))
+            }
+            v.row("hub_actions", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                // Compact Search Input with official `Buscar` icon
+                let sr_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 6.0, pad: ui.Insets.xy(10.0, 0.0) })
+                v.row("hub_sr_box", ui.Box { w: .Fixed { pt: 220.0 }, h: .Fixed { pt: 32.0 }, align: .Center, gap: 6.0, style: sr_st }) { mut v =>
+                    draw_bc_icon(mut v, "hs_ic", .Buscar, 14.0, pal.ink3, false)
+                    let fst = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(pal.ink), font: font_label() })
+                    v.field("hub_sr_f", "Buscar proyectos", s.hub_search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: fst }, |move q| .SetHubSearch { query: move q })
+                }
+                if s.upd_status == 2u8 && s.upd_callout_dismissed && !s.upd_remote_ver.is_empty() {
+                    bc_button_quiet(mut v, "hub_upd", "Actualizar a ${s.upd_remote_ver}", false, pal, .OpenUpdateModal)
+                }
+                bc_icon_button(mut v, "hub_prefs", .Ajustes, 16.0, s.prefs_open, false, pal, .OpenPrefs)
+                bc_button_primary(mut v, "hub_new", "Nuevo proyecto", pal, .OpenNewProjectModal)
+            }
+        }
+
+        // Main Surface Panel
+        let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.all(24.0), clip_children: true })
+        v.col("hub_body", ui.Box { w: .Fill, h: .Fill, gap: 20.0, style: panel_st }) { mut v =>
+            // Sub-bar: Recientes | Plantillas | Borradores CapCut  ---  Importar proyecto (.bcut / CapCut)
+            v.row("hub_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("hub_tabs", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 24.0 }) { mut v =>
+                    bc_text_tab(mut v, "ht_rec", "Recientes", s.hub_tab == 0u8, true, pal, .SetHubTabIdx { idx: 0u8 })
+                    bc_text_tab(mut v, "ht_tpl", "Plantillas", s.hub_tab == 1u8, true, pal, .SetHubTabIdx { idx: 1u8 })
+                    bc_text_tab(mut v, "ht_cc", "Borradores CapCut", s.hub_tab == 2u8, true, pal, .SetHubTabIdx { idx: 2u8 })
+                }
+                v.row("hub_hd_r", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 12.0 }) { mut v =>
+                    if !s.notice_text.is_empty() {
+                        v.text("hub_notice", s.notice_text, v.style(ui.Style { color: .Some(if s.notice_is_signal { pal.signal } else { pal.ink2 }), font: font_label() }))
+                    }
+                    bc_button_secondary(mut v, "hub_imp_cc", "Importar proyecto", false, pal, .ImportProjectFile)
+                }
+            }
+
+            if s.hub_tab == 1u8 {
+                v.row("tpl_row", ui.Box { w: .Fill, h: .Hug, gap: 16.0 }) { mut v =>
+                    draw_template_card("tpl_0", "Rompiente, corte 03", "Demo completo 16:9, 24 fps, Kodak 2383", 0u32, tpl_w, mut v, pal, .CreateFromTemplate { idx: 0u8 })
+                    draw_template_card("tpl_1", "YouTube horizontal", "16:9, 1080p, 24 fps, Rec.709", 4u32, tpl_w, mut v, pal, .CreateFromTemplate { idx: 1u8 })
+                    draw_template_card("tpl_2", "Reels y TikTok", "9:16, 1080×1920, 30 fps", 1u32, tpl_w, mut v, pal, .CreateFromTemplate { idx: 2u8 })
+                    draw_template_card("tpl_3", "Cine DaVinci Wide Gamut", "16:9, 4K, 24 fps, DWG / DI", 3u32, tpl_w, mut v, pal, .CreateFromTemplate { idx: 3u8 })
+                }
+            } else if s.hub_tab == 2u8 {
+                // Borradores CapCut tab — Auto-discovers ALL local CapCut Desktop drafts on this Mac!
+                v.col("cc_tab", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+                    v.row("cc_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.col("cc_ht", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                            v.text("cch", "Borradores locales de CapCut Desktop (${s.local_capcut_drafts.len()})", v.style(ui.Style { color: .Some(pal.ink), font: font_heading() }))
+                            v.text("ccp", "Detectados automáticamente en ~/Movies/CapCut. Tocá cualquiera para abrirlo en BloodCut.", v.style(ui.Style { color: .Some(pal.ink3), font: font_label() }))
+                        }
+                        bc_button_secondary(mut v, "cc_pick", "Elegir otro draft_info.json", false, pal, .ImportProjectFile)
+                    }
+                    if s.local_capcut_drafts.is_empty() {
+                        v.col("cc_emp", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                            v.text("ce", "No se encontraron borradores locales en ~/Movies/CapCut.", v.style(ui.Style { color: .Some(pal.ink2), font: font_body() }))
+                        }
+                    } else {
+                        v.scroll("cc_list", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                            let row_i: u64 = 0u64
+                            let vis_cc: Vec<u64> = []
+                            for ci in 0..s.local_capcut_drafts.len() {
+                                if hub_matches_search(s.local_capcut_drafts[ci].name, s.hub_search) { vis_cc.push(ci) }
+                            }
+                            while row_i * 3u64 < vis_cc.len() {
+                                v.row_ix(row_i, ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                                    for c_i in 0..3u64 {
+                                        let pos = row_i * 3u64 + c_i
+                                        if pos < vis_cc.len() {
+                                            let di = vis_cc[pos]
+                                            let item = s.local_capcut_drafts[di]
+                                            let card_st = v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), radius: 8.0, pad: ui.Insets.all(14.0) })
+                                            v.row_ix(di, ui.Box { w: .Fill, h: .Fixed { pt: 64.0 }, justify: .SpaceBetween, align: .Center, style: card_st }) { mut v =>
+                                                v.on_click(.OpenLocalCapCutDraft { idx: di })
+                                                v.col("cd_t", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                                                    v.text("n", item.name, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                                                    v.text("p", "Borrador CapCut local", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                                                }
+                                                v.text("go", "Abrir ›", v.style(ui.Style { color: .Some(pal.sand), font: font_label() }))
+                                            }
+                                        } else {
+                                            v.spacer("csp_${c_i}", .Fill, .Fixed { pt: 10.0 })
+                                        }
+                                    }
+                                }
+                                row_i += 1u64
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Filter catalog by hub_search
+                let vis: Vec<u64> = []
+                for i in 0..s.catalog.len() {
+                    if hub_matches_search(s.catalog[i].name, s.hub_search) { vis.push(i) }
+                }
+                if vis.is_empty() {
+                    v.col("hub_empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+                        let msg_h = if s.catalog.is_empty() { "Todavía no hay proyectos" } else { "Sin resultados para \"${s.hub_search}\"" }
+                        v.text("eh", msg_h, v.style(ui.Style { color: .Some(pal.ink), font: font_heading() }))
+                        v.text("ep", "Creá uno vacío o abrí el corte de muestra para empezar.", v.style(ui.Style { color: .Some(pal.ink2), font: font_body() }))
+                        v.row("eb", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                            bc_button_primary(mut v, "e_new", "Nuevo proyecto", pal, .OpenNewProjectModal)
+                            bc_button_secondary(mut v, "e_demo", "Abrir Rompiente", false, pal, .CreateFromTemplate { idx: 0u8 })
+                        }
+                    }
+                } else {
+                    v.scroll("hub_scroll", ui.Box { w: .Fill, h: .Fill, gap: 18.0 }) { mut v =>
+                        let total = vis.len()
+                        let row_i: u64 = 0u64
+                        while row_i * 3u64 < total {
+                            v.row_ix(row_i, ui.Box { w: .Fill, h: .Hug, gap: 18.0 }) { mut v =>
+                                for col_i in 0..3u64 {
+                                    let pos = row_i * 3u64 + col_i
+                                    if pos < total {
+                                        let ci = vis[pos]
+                                        draw_project_card(s, s.catalog[ci], ci, s.active_project_id == s.catalog[ci].id, card_w, mut v, pal)
+                                    } else {
+                                        v.spacer("sp_${col_i}", .Fixed { pt: card_w }, .Fixed { pt: 10.0 })
+                                    }
+                                }
+                            }
+                            row_i += 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_project_card(s: AppState, entry: ProjectSummary, idx: u64, is_cur: bool, card_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let slot = SLOT_THUMB_BASE + (entry.thumb_scene % 6u32)
+    let card_h = std.f32.round(card_w * 9.0 / 16.0)
+    let menu_open = s.hub_menu_idx == .Some(idx)
+    let renaming = s.hub_rename_idx == .Some(idx)
+
+    v.col_ix(idx, ui.Box { w: .Fixed { pt: card_w }, h: .Hug, gap: 8.0 }) { mut v =>
+        let fr_st = v.style(ui.Style {
+            bg: .Some(pal.raised), radius: 6.0
+            border: if is_cur { .Some(pal.crimson) } else { .None }
+            border_w: if is_cur { 2.0 } else { 0.0 }
+            clip_children: true
+        })
+        v.stack("pfr", ui.Box { w: .Fixed { pt: card_w }, h: .Fixed { pt: card_h }, style: fr_st }) { mut v =>
+            v.on_click(.OpenProjectAt { idx })
+            v.image("pth", ui.Size { w: card_w, h: card_h }, ui.ImageId.external(ui.ExternalSlot { raw: slot }))
+            let dp = v.style(ui.Style { pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 8.0 } })
+            v.row("dpos", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, style: dp }) { mut v =>
+                let chip = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.78)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) })
+                v.row("dc", ui.Box { w: .Hug, h: .Hug, style: chip }) { mut v =>
+                    v.text("d", fmt_short_tc(bc_time.Time.from_ms(entry.duration_ms), entry.fps), v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), font: font_ruler() }))
+                }
+            }
+        }
+
+        // Metadata + Opciones menu (`Abrir / Duplicar / Renombrar / Eliminar`)
+        v.row("pmeta", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.col("ptxt", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                if renaming {
+                    v.row("ren_r", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 4.0 }) { mut v =>
+                        let fst = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 5.0, pad: ui.Insets.xy(8.0, 4.0), font: font_body_strong() })
+                        v.field("ren_f_${idx}", "Nombre", s.hub_rename_text, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 26.0 }, style: fst }, |move t| .SetRenameText { text: move t })
+                        bc_button_quiet(mut v, "ren_ok", "OK", true, pal, .ConfirmRenameProject)
+                    }
+                } else {
+                    v.on_click(.OpenProjectAt { idx })
+                    v.text("n", entry.name, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                }
+                let c_lbl = if entry.clip_count == 1u64 { "1 clip" } else { "${entry.clip_count} clips" }
+                v.text("s", "${entry.aspect.label()} · ${entry.fps.label()} · ${c_lbl}", v.style(ui.Style { color: .Some(pal.ink3), font: font_label() }))
+            }
+            bc_icon_button(mut v, "opt_${idx}", .MenuDots, 16.0, menu_open, false, pal, .ToggleHubCardMenu { idx })
+        }
+
+        // Inline Card Options Popover (`Abrir / Duplicar / Renombrar / Eliminar`)
+        if menu_open {
+            let m_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.all(6.0) })
+            v.row("pmenu_${idx}", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, gap: 4.0, style: m_st }) { mut v =>
+                bc_button_quiet(mut v, "mo_op", "Abrir", false, pal, .OpenProjectAt { idx })
+                bc_button_quiet(mut v, "mo_dp", "Duplicar", false, pal, .DuplicateProjectAt { idx })
+                bc_button_quiet(mut v, "mo_rn", "Renombrar", false, pal, .BeginRenameProject { idx })
+                let del_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(pal.well), color: .Some(pal.signal), radius: 6.0, pad: ui.Insets.xy(8.0, 6.0), font: font_label() })
+                v.button_styled("mo_dl", "Eliminar", del_st, .RequestDeleteProject { idx })
+            }
+        }
+    }
+}
+
+priv fn draw_template_card(key: str, title: str, detail: str, scene_ix: u32, tpl_w: f32, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let slot = SLOT_THUMB_BASE + (scene_ix % 6u32)
+    let tpl_h = std.f32.round(tpl_w * 9.0 / 16.0)
+    v.col(key, ui.Box { w: .Fixed { pt: tpl_w }, h: .Hug, gap: 8.0 }) { mut v =>
+        v.on_click(move msg)
+        let fr_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, clip_children: true })
+        v.col("fr", ui.Box { w: .Fixed { pt: tpl_w }, h: .Fixed { pt: tpl_h }, style: fr_st }) { mut v =>
+            v.image("im", ui.Size { w: tpl_w, h: tpl_h }, ui.ImageId.external(ui.ExternalSlot { raw: slot }))
+        }
+        v.text("t", title, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+        v.text("d", detail, v.style(ui.Style { color: .Some(pal.ink3), font: font_label() }))
+    }
+}
+
+/// 1:1 `Eliminar un proyecto` confirmation alertdialog matching `InicioEliminar.jpg`!
+pub fn draw_delete_project_dialog(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let .Some(idx) = s.delete_confirm_idx else { return }
+    let nm = if idx < s.catalog.len() { s.catalog[idx].name.clone() } else { "este proyecto" }
+    let back_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.72)), overlay: true, blocks_input: true })
+    v.col("del_back", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: back_st }) { mut v =>
+        let sh_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 12.0, pad: ui.Insets.all(24.0), overlay: true })
+        v.col("del_sheet", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 14.0, style: sh_st }) { mut v =>
+            v.text("dh", "¿Eliminar \"${nm}\"?", v.style(ui.Style { color: .Some(pal.ink), font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD) }))
+            v.text("dp", "No se puede deshacer. Los videos originales quedan donde están.", v.style(ui.Style { color: .Some(pal.ink2), font: font_body() }))
+            v.row("df", ui.Box { w: .Fill, h: .Hug, justify: .End, gap: 8.0 }) { mut v =>
+                bc_button_secondary(mut v, "d_can", "Cancelar", false, pal, .CancelDeleteProject)
+                let del_b = v.style(ui.Style {
+                    bg: .Some(pal.crimson), hover_bg: .Some(pal.crimson_hover), color: .Some(pal.on_crimson)
+                    radius: 6.0, pad: ui.Insets.xy(16.0, 8.0), font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center), text_trim: .Cap
+                })
+                v.button_box("d_ok", "Eliminar", .Hug, .Fixed { pt: 32.0 }, del_b, .ConfirmDeleteProject)
+            }
+        }
+    }
+}
+
+/// 1:1 `Nuevo proyecto` Modal (`16:9 / 9:16 / 4:5`, `1080p/4K`, `24/30/60`, `DWG/Rec.709`, `Cancelar / Crear proyecto`).
+pub fn draw_new_project_modal(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let back_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.72)), overlay: true, blocks_input: true })
+    v.col("np_back", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: back_st }) { mut v =>
+        let sheet_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 12.0, pad: ui.Insets.all(24.0), overlay: true })
+        v.col("np_sheet", ui.Box { w: .Fixed { pt: 520.0 }, h: .Hug, gap: 16.0, style: sheet_st }) { mut v =>
+            v.row("np_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("t", "Nuevo proyecto", v.style(ui.Style { color: .Some(pal.ink), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) }))
+                bc_icon_button(mut v, "np_x", .Quitar, 16.0, false, false, pal, .CloseNewProjectModal)
+            }
+            v.row("np_nm_row", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, gap: 12.0 }) { mut v =>
+                v.text_box("lb", "Nombre", .Fixed { pt: 100.0 }, .Hug, v.style(ui.Style { color: .Some(pal.ink2), font: font_body() }))
+                let fld_st = v.style(ui.Style { bg: .Some(pal.raised), color: .Some(pal.ink), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0), font: font_body() })
+                v.field("np_name_inp", "Nombre del proyecto", s.new_proj_name, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: fld_st }, |move txt| .SetNewProjectName { name: move txt })
+            }
+            v.col("np_asp", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                draw_aspect_opt_card("opt_16x9", "Horizontal 16:9", "YouTube, cine y escritorio", 26.0, 15.0, s.new_proj_aspect is .R16x9, mut v, pal, .SetNewProjectAspect { aspect: .R16x9 })
+                draw_aspect_opt_card("opt_9x16", "Vertical 9:16", "Reels, TikTok y Shorts", 13.0, 22.0, s.new_proj_aspect is .R9x16, mut v, pal, .SetNewProjectAspect { aspect: .R9x16 })
+                draw_aspect_opt_card("opt_4x5", "Retrato 4:5", "Feed de Instagram", 17.0, 21.0, s.new_proj_aspect is .R4x5, mut v, pal, .SetNewProjectAspect { aspect: .R4x5 })
+            }
+            v.row("np_cfg", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.row("np_fps", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    bc_button_quiet(mut v, "f24", "24 fps", s.new_proj_fps == 24u64, pal, .SetNewProjectFps { fps: 24u64 })
+                    bc_button_quiet(mut v, "f30", "30 fps", s.new_proj_fps == 30u64, pal, .SetNewProjectFps { fps: 30u64 })
+                    bc_button_quiet(mut v, "f60", "60 fps", s.new_proj_fps == 60u64, pal, .SetNewProjectFps { fps: 60u64 })
+                }
+                v.row("np_res", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    bc_button_quiet(mut v, "r1080", "1080p", !s.new_proj_4k, pal, .ToggleNewProject4k)
+                    bc_button_quiet(mut v, "r4k", "4K", s.new_proj_4k, pal, .ToggleNewProject4k)
+                    bc_button_quiet(mut v, "dwg", if s.new_proj_dwg { "DWG" } else { "Rec.709" }, s.new_proj_dwg, pal, .ToggleNewProjectDwg)
+                }
+            }
+            v.row("np_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                bc_button_secondary(mut v, "np_can", "Cancelar", false, pal, .CloseNewProjectModal)
+                v.row("np_fr", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                    bc_button_secondary(mut v, "np_demo", "Abrir Rompiente", false, pal, .CreateFromTemplate { idx: 0u8 })
+                    bc_button_primary(mut v, "np_go", "Crear proyecto", pal, .ConfirmCreateProject)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_aspect_opt_card(
+    key: str, title: str, detail: str, iw: f32, ih: f32, selected: bool,
+    mut v: ui.View<Msg>, pal: Palette, move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(if selected { pal.raised } else { ui.Color.clear() }), hover_bg: .Some(pal.raised)
+        radius: 8.0, border: if selected { .Some(pal.crimson) } else { .None }, border_w: if selected { 2.0 } else { 0.0 }
+        pad: ui.Insets.xy(14.0, 10.0)
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: 54.0 }, align: .Center, gap: 14.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.canvas("ic", ui.Size { w: 32.0, h: 28.0 }) { mut c, _ =>
+            let ox = (32.0 - iw) * 0.5; let oy = (28.0 - ih) * 0.5
+            let s = ui.canvas.StrokeStyle { width: 1.8, ink: if selected { pal.ink } else { pal.ink2 } }
+            c.line(ui.canvas.Pt.new(ox, oy), ui.canvas.Pt.new(ox + iw, oy), s)
+            c.line(ui.canvas.Pt.new(ox + iw, oy), ui.canvas.Pt.new(ox + iw, oy + ih), s)
+            c.line(ui.canvas.Pt.new(ox + iw, oy + ih), ui.canvas.Pt.new(ox, oy + ih), s)
+            c.line(ui.canvas.Pt.new(ox, oy + ih), ui.canvas.Pt.new(ox, oy), s)
+        }
+        v.col("txt", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("t", title, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+            v.text("d", detail, v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+        }
+    }
+}
+
+/// 1:1 **5-Tab `Preferencias` Modal** (`Apariencia`, `Rendimiento`, `Color`, `Audio`, `Atajos`)!
+pub fn draw_preferences_modal(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let back_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0a0a0au32, 0.72)), overlay: true, blocks_input: true })
+    v.col("pr_back", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: back_st }) { mut v =>
+        let sheet_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 12.0, pad: ui.Insets.all(24.0), overlay: true })
+        v.col("pr_sheet", ui.Box { w: .Fixed { pt: 640.0 }, h: .Fixed { pt: 460.0 }, justify: .SpaceBetween, gap: 16.0, style: sheet_st }) { mut v =>
+            v.col("pr_top", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+                v.row("pr_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                    v.text("t", "Preferencias", v.style(ui.Style { color: .Some(pal.ink), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD) }))
+                    bc_icon_button(mut v, "pr_x", .Quitar, 16.0, false, false, pal, .ClosePrefs)
+                }
+
+                // 6 Clean TextTabs (`Apariencia`, `Rendimiento`, `Color`, `Audio`, `Atajos`, `Actualizaciones`)
+                v.row("pr_tabs", ui.Box { w: .Fill, h: .Hug, gap: 18.0 }) { mut v =>
+                    let pnames: [str; 6] = ["Apariencia", "Rendimiento", "Color", "Audio", "Atajos", "Actualizaciones"]
+                    for pi in 0..6u64 {
+                        bc_text_tab(mut v, "pt_${pi}", pnames[pi], s.prefs_tab == pi.to_u8(), false, pal, .SetPrefsTab { tab: pi.to_u8() })
+                    }
+                }
+
+                match s.prefs_tab {
+                    0u8 => {
+                        // Tab 1: Apariencia (Obsidian & Drafting Stock mini editor preview cards + Escala 80–140 %)
+                        v.col("pr_ap", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+                            v.text("l", "Tema de la interfaz", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                            v.row("th_cards", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                                draw_theme_preview_card("th_obs", "Obsidian", "Cuarto oscuro neutro", true, s.theme is .Obsidian, mut v, pal, .SetTheme { mode: .Obsidian })
+                                draw_theme_preview_card("th_lit", "Drafting Stock", "Papel cálido para presentar", false, s.theme is .DraftingStock, mut v, pal, .SetTheme { mode: .DraftingStock })
+                            }
+                            bc_slider_row(mut v, "pr_sc", "Escala", s.ui_scale_pct, 80.0, 140.0, 100.0, fmt_pct(s.ui_scale_pct), 260.0, pal) { x => .SetUiScale { pct: x } }
+                        }
+                    }
+                    1u8 => {
+                        // Tab 2: Rendimiento (GPU Metal, Caché + Vaciar caché, Copias livianas automáticas)
+                        v.col("pr_rn", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                            let row_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.xy(14.0, 10.0) })
+                            v.row("rn_gpu", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                                v.col("g_t", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                                    v.text("h", "Aceleración por GPU (${s.gpu_name})", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                                    v.text("d", "Metal 32-bit float + Apple Vision Neural Engine", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                                }
+                                bc_button_quiet(mut v, "gpu_tg", if s.use_gpu { "Activa" } else { "Solo CPU" }, s.use_gpu, pal, .ToggleUseGpu)
+                            }
+                            v.row("rn_cac", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                                v.col("c_t", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                                    v.text("h", "Caché de cuadros y vistas previas", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                                    v.text("d", "${fmt_dec1(s.cache_gb, false)} GB en uso en ~/.bloodcut/cache", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                                }
+                                bc_button_secondary(mut v, "cac_clr", "Vaciar caché", false, pal, .ClearDiskCache)
+                            }
+                            v.row("rn_prx", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                                v.col("p_t", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                                    v.text("h", "Copias livianas automáticas (proxies)", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                                    v.text("d", "Genera versiones 720p al importar material 4K o ProRes", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                                }
+                                bc_button_quiet(mut v, "prx_tg", if s.auto_proxies { "Activo" } else { "Manual" }, s.auto_proxies, pal, .ToggleAutoProxies)
+                            }
+                        }
+                    }
+                    2u8 => {
+                        // Tab 3: Color (DWG/Rec.709 dynamic note + Carpeta de LUTs)
+                        v.col("pr_col", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                            let row_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.all(14.0) })
+                            v.row("pc_cs", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                                v.col("cs_t", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                                    v.text("h", "Espacio de trabajo por defecto", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                                    let note = if s.new_proj_dwg { "DaVinci Wide Gamut / Intermediate (preserva todo el rango dinámico de cámara Log)." }
+                                               else { "Rec.709 directo (ideal para entrega rápida sin conversión de entrada)." }
+                                    v.text("d", note, v.style(ui.Style { color: .Some(pal.ink2), font: font_clip() }))
+                                }
+                                bc_button_secondary(mut v, "pc_tog", if s.new_proj_dwg { "DWG / DI" } else { "Rec.709" }, false, pal, .ToggleNewProjectDwg)
+                            }
+                            v.row("pc_lut", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                                v.col("l_t", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                                    v.text("h", "Carpeta de LUTs (.cube)", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                                    v.text("d", s.lut_folder, v.style(ui.Style { color: .Some(pal.ink3), font: font_data() }))
+                                }
+                                bc_button_secondary(mut v, "pc_imp", "Cargar .cube", false, pal, .ImportCubeLut)
+                            }
+                        }
+                    }
+                    3u8 => {
+                        // Tab 4: Audio (Real macOS output device + 3 LUFS cards −14 / −16 / −23 + Bajar música al hablar)
+                        v.col("pr_au", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                            let row_st = v.style(ui.Style { bg: .Some(pal.raised), radius: 8.0, pad: ui.Insets.xy(14.0, 10.0) })
+                            v.row("au_dev", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center, style: row_st }) { mut v =>
+                                v.text("k", "Salida de audio (CoreAudio)", v.style(ui.Style { color: .Some(pal.ink2), font: font_body() }))
+                                v.text("v", s.audio_out_device, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                            }
+                            v.text("lf_h", "Destino de volumen final (LUFS)", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+                            v.row("lf_cards", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                                draw_lufs_card("lc_14", "−14 LUFS", "YouTube, Reels y TikTok", (s.proj.target_lufs + 14.0).abs() < 0.8, mut v, pal, .SetLufsTargetVal { lufs: -14.0 })
+                                draw_lufs_card("lc_16", "−16 LUFS", "Podcast y video hablado", (s.proj.target_lufs + 16.0).abs() < 0.8, mut v, pal, .SetLufsTargetVal { lufs: -16.0 })
+                                draw_lufs_card("lc_23", "−23 LUFS", "Cine y broadcast EBU R128", s.proj.target_lufs < -20.0, mut v, pal, .SetLufsTargetVal { lufs: -23.0 })
+                            }
+                            bc_toggle_row(mut v, "au_dk", "Bajar la música automáticamente al hablar", s.auto_duck, pal, .ToggleAutoDuck)
+                        }
+                    }
+                    4u8 => {
+                        // Tab 5: Atajos (14 shortcut rows in 2 clean columns!)
+                        v.row("pr_sh", ui.Box { w: .Fill, h: .Fill, gap: 20.0 }) { mut v =>
+                            v.col("sh_l", ui.Box { w: .Fill, h: .Fill, gap: 7.0 }) { mut v =>
+                                draw_shortcut_row("Reproducir / pausar", "Espacio", mut v, pal)
+                                draw_shortcut_row("Cortar en el cursor", "B", mut v, pal)
+                                draw_shortcut_row("Cortar lo anterior", "Q", mut v, pal)
+                                draw_shortcut_row("Cortar lo siguiente", "W", mut v, pal)
+                                draw_shortcut_row("Congelar cuadro", "F", mut v, pal)
+                                draw_shortcut_row("Agregar marcador", "M", mut v, pal)
+                                draw_shortcut_row("Desactivar clip", "V", mut v, pal)
+                            }
+                            v.col("sh_r", ui.Box { w: .Fill, h: .Fill, gap: 7.0 }) { mut v =>
+                                draw_shortcut_row("Todas las acciones", "⌘ K", mut v, pal)
+                                draw_shortcut_row("Grabar voz", "⇧ R", mut v, pal)
+                                draw_shortcut_row("Duplicar clip", "⌘ D", mut v, pal)
+                                draw_shortcut_row("Seleccionar todo", "⌘ A", mut v, pal)
+                                draw_shortcut_row("Deshacer / Rehacer", "⌘ Z / ⇧⌘ Z", mut v, pal)
+                                draw_shortcut_row("Ver original (Color)", "O", mut v, pal)
+                                draw_shortcut_row("Preferencias", "⌘ ,", mut v, pal)
+                            }
+                        }
+                    }
+                    _ => draw_prefs_updates_tab(s, mut v, pal)
+                }
+            }
+
+            v.row("pr_foot", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("sh", "MCP en tiempo real activo", v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+                bc_button_secondary(mut v, "pr_ok", "Listo", false, pal, .ClosePrefs)
+            }
+        }
+    }
+}
+
+priv fn draw_theme_preview_card(key: str, title: str, desc: str, is_dark: bool, sel: bool, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let g_col = if is_dark { ui.Color.from_rgb(0x0a0a0au32, 1.0) } else { ui.Color.from_rgb(0xdedbd3u32, 1.0) }
+    let s_col = if is_dark { ui.Color.from_rgb(0x18181au32, 1.0) } else { ui.Color.from_rgb(0xfbfaf7u32, 1.0) }
+    let r_col = if is_dark { ui.Color.from_rgb(0x28282cu32, 1.0) } else { ui.Color.from_rgb(0xe8e4dbu32, 1.0) }
+    let st = v.style(ui.Style {
+        bg: .Some(pal.raised), radius: 8.0
+        border: if sel { .Some(pal.crimson) } else { .Some(pal.line) }
+        border_w: if sel { 2.0 } else { 1.0 }, pad: ui.Insets.all(10.0)
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        // Mini BloodCut editor layout thumbnail
+        v.col("mini", ui.Box { w: .Fill, h: .Fixed { pt: 92.0 }, gap: 4.0, style: v.style(ui.Style { bg: .Some(g_col), radius: 5.0, pad: ui.Insets.all(6.0) }) }) { mut v =>
+            v.row("mt", ui.Box { w: .Fill, h: .Fixed { pt: 46.0 }, gap: 4.0 }) { mut v =>
+                v.rect("ml", ui.Box { w: .Fixed { pt: 42.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(s_col), radius: 3.0 }) })
+                v.rect("mv", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0d1518u32, 1.0)), radius: 3.0 }) })
+                v.rect("mr", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fill, style: v.style(ui.Style { bg: .Some(s_col), radius: 3.0 }) })
+            }
+            v.row("mb", ui.Box { w: .Fill, h: .Fill, gap: 3.0, align: .Center, style: v.style(ui.Style { bg: .Some(s_col), radius: 3.0, pad: ui.Insets.all(5.0) }) }) { mut v =>
+                v.rect("c1", ui.Box { w: .Fixed { pt: 52.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(r_col), radius: 2.0 }) })
+                v.rect("c2", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(r_col), border: .Some(pal.crimson), border_w: 1.5, radius: 2.0 }) })
+                v.rect("c3", ui.Box { w: .Fill, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(pal.track_audio), radius: 2.0 }) })
+            }
+        }
+        v.col("mtxt", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("n", title, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+            v.text("d", desc, v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+        }
+    }
+}
+
+priv fn draw_lufs_card(key: str, val: str, desc: str, sel: bool, mut v: ui.View<Msg>, pal: Palette, move msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(pal.raised), radius: 8.0
+        border: if sel { .Some(pal.crimson) } else { .Some(pal.line) }
+        border_w: if sel { 2.0 } else { 1.0 }, pad: ui.Insets.all(12.0)
+    })
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 68.0 }, justify: .Center, gap: 4.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("v", val, v.style(ui.Style { color: .Some(pal.ink), font: font_heading() }))
+        v.text("d", desc, v.style(ui.Style { color: .Some(pal.ink3), font: font_clip() }))
+    }
+}
+
+priv fn draw_shortcut_row(label: str, keys: str, mut v: ui.View<Msg>, pal: Palette) {
+    let st = v.style(ui.Style { bg: .Some(pal.raised), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0) })
+    v.row("sr_${label}", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, justify: .SpaceBetween, align: .Center, style: st }) { mut v =>
+        v.text("l", label, v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+        v.text("k", keys, v.style(ui.Style { color: .Some(pal.ink), font: font_data() }))
+    }
+}

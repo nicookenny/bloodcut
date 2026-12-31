@@ -1,0 +1,1093 @@
+/// Pure Diff-Based Ripple Editing Engine (OpenCut architecture), Magnetic Snapping,
+/// Compound Single-Step Undo/Redo History, and Core NLE Commands (Split/Blade, Trim,
+/// Move, Ripple Delete, Cut Navigation, Loudness Normalization).
+namespace bc_timeline
+
+/// Explicit shift emitted by the pure diff-based ripple engine.
+@derive(Copy, Eq, Show)
+pub struct RippleAdjustment {
+    pub clip_id: u64
+    pub delta_flicks: i64
+}
+
+/// Computes ripple shift adjustments from a vacated interval `[vacated_start, vacated_end)` on `track`.
+/// Pure and deterministic: every clip starting at or after `vacated_end` shifts left by `vacated_dur`.
+pub fn compute_ripple_vacated(track: Track, vacated: bc_time.TimeRange) -> Vec<RippleAdjustment> {
+    let out: Vec<RippleAdjustment> = []
+    if vacated.is_empty() { return out }
+    let vend = vacated.end().flicks
+    let delta = -vacated.duration.flicks
+    for i in 0..track.clips.len() {
+        let c = track.clips[i]
+        if c.range.start.flicks >= vend {
+            out.push(RippleAdjustment { clip_id: c.id, delta_flicks: delta })
+        }
+    }
+    out
+}
+
+/// Applies computed `RippleAdjustment` records to `track` in a single pass.
+pub fn apply_ripple_adjustments(mut track: Track, adjs: [RippleAdjustment]) {
+    for ai in 0..adjs.len() {
+        let adj = adjs[ai]
+        for ci in 0..track.clips.len() {
+            if track.clips[ci].id == adj.clip_id {
+                let next_s = track.clips[ci].range.start.flicks + adj.delta_flicks
+                track.clips[ci].range.start = bc_time.Time.from_flicks(if next_s < 0 { 0 } else { next_s })
+                break
+            }
+        }
+    }
+}
+
+/// Collects all magnetic snap target times across the entire project (clip edges, markers, 0:00).
+pub fn collect_snap_points(p: Project, exclude_clip_id: u64) -> Vec<bc_time.Time> {
+    let pts: Vec<bc_time.Time> = [bc_time.Time.zero(), p.playhead]
+    for i in 0..p.tracks.main.clips.len() {
+        let c = p.tracks.main.clips[i]
+        if c.id != exclude_clip_id { pts.push(c.range.start); pts.push(c.range.end()) }
+    }
+    for ti in 0..p.tracks.titles.len() {
+        for i in 0..p.tracks.titles[ti].clips.len() {
+            let c = p.tracks.titles[ti].clips[i]
+            if c.id != exclude_clip_id { pts.push(c.range.start); pts.push(c.range.end()) }
+        }
+    }
+    for oi in 0..p.tracks.overlays.len() {
+        for i in 0..p.tracks.overlays[oi].clips.len() {
+            let c = p.tracks.overlays[oi].clips[i]
+            if c.id != exclude_clip_id { pts.push(c.range.start); pts.push(c.range.end()) }
+        }
+    }
+    for ai in 0..p.tracks.audio.len() {
+        for i in 0..p.tracks.audio[ai].clips.len() {
+            let c = p.tracks.audio[ai].clips[i]
+            if c.id != exclude_clip_id { pts.push(c.range.start); pts.push(c.range.end()) }
+        }
+    }
+    for mi in 0..p.markers.len() {
+        pts.push(p.markers[mi].time)
+    }
+    pts
+}
+
+/// Snaps `target` to the nearest magnetic snap point within `threshold`, if `p.snap_enabled`.
+pub fn snap_time(p: Project, target: bc_time.Time, threshold: bc_time.Time, exclude_clip_id: u64) -> bc_time.Time {
+    if !p.snap_enabled { return target.snap_to_frame(p.fps) }
+    let pts = collect_snap_points(p, exclude_clip_id)
+    let best = target
+    let best_d = threshold.flicks + 1
+    for i in 0..pts.len() {
+        let d = (pts[i].flicks - target.flicks).abs()
+        if d < best_d {
+            best_d = d
+            best = pts[i]
+        }
+    }
+    if best_d <= threshold.flicks { best } else { target.snap_to_frame(p.fps) }
+}
+
+/// Finds the nearest edit cut strictly before `p.playhead` (for `corte-anterior` button / Up arrow).
+pub fn prev_cut_time(p: Project) -> bc_time.Time {
+    let pts = collect_snap_points(p, 0u64)
+    let cur = p.playhead.flicks
+    let best: i64 = 0
+    for i in 0..pts.len() {
+        let f = pts[i].flicks
+        if f < cur && f > best { best = f }
+    }
+    bc_time.Time.from_flicks(best)
+}
+
+/// Finds the nearest edit cut strictly after `p.playhead` (for `corte-siguiente` button / Down arrow).
+pub fn next_cut_time(p: Project) -> bc_time.Time {
+    let pts = collect_snap_points(p, 0u64)
+    let cur = p.playhead.flicks
+    let dur = p.duration().flicks
+    let best: i64 = dur
+    for i in 0..pts.len() {
+        let f = pts[i].flicks
+        if f > cur && f < best { best = f }
+    }
+    bc_time.Time.from_flicks(best)
+}
+
+/// Returns the active primary storyline (`V1`) video clip at `t` (skipping disabled clips).
+pub fn active_main_clip_at(p: Project, t: bc_time.Time) -> Option<Clip> {
+    if p.tracks.main.hidden { return .None }
+    for ci in 0..p.tracks.main.clips.len() {
+        let c = p.tracks.main.clips[ci]
+        if !c.disabled && c.range.contains(t) { return .Some(c.clone()) }
+    }
+    .None
+}
+
+/// Returns the active overlay (`V2`) video clip at `t` (skipping disabled clips).
+pub fn active_overlay_clip_at(p: Project, t: bc_time.Time) -> Option<Clip> {
+    for oi in 0..p.tracks.overlays.len() {
+        let tr = p.tracks.overlays[oi]
+        if tr.hidden { continue }
+        for ci in 0..tr.clips.len() {
+            let c = tr.clips[ci]
+            if !c.disabled && c.range.contains(t) { return .Some(c.clone()) }
+        }
+    }
+    .None
+}
+
+/// Returns `(prev_clip, next_clip, kind, progress_0_1)` when `t` falls inside a `V1` transition zone.
+pub fn active_transition_at(p: Project, t: bc_time.Time) -> Option<(Clip, Clip, u8, f32)> {
+    if p.tracks.main.hidden || p.tracks.main.clips.len() < 2u64 { return .None }
+    let t_ms = t.to_ms()
+    for i in 1..p.tracks.main.clips.len() {
+        let cur = p.tracks.main.clips[i]
+        if cur.transition_in == 0u8 || cur.transition_ms <= 0 { continue }
+        let prev = p.tracks.main.clips[i - 1u64]
+        let cut_ms = cur.range.start.to_ms()
+        let half = cur.transition_ms / 2
+        if t_ms >= cut_ms - half && t_ms <= cut_ms + half {
+            let u = (t_ms - (cut_ms - half)).to_f32() / std.f32.max(cur.transition_ms.to_f32(), 1.0)
+            return .Some((prev.clone(), cur.clone(), cur.transition_in - 1u8, std.f32.clamp(u, 0.0, 1.0)))
+        }
+    }
+    .None
+}
+
+/// Returns the active subtitle cue at `t`, if any.
+pub fn active_subtitle_at(p: Project, t: bc_time.Time) -> Option<SubtitleCue> {
+    let ms = t.to_ms()
+    for i in 0..p.subtitles.len() {
+        let cue = p.subtitles[i]
+        if ms >= cue.start_ms && ms <= cue.end_ms { return .Some(cue.clone()) }
+    }
+    .None
+}
+
+/// Returns the active top-most video clip at `t` (checks overlays V2+ first, then primary storyline V1).
+pub fn active_video_clip_at(p: Project, t: bc_time.Time) -> Option<Clip> {
+    if active_overlay_clip_at(p, t) is .Some(c) { return .Some(c) }
+    active_main_clip_at(p, t)
+}
+
+/// Returns the active title overlay clip at `t`, if any (skipping disabled clips).
+pub fn active_title_at(p: Project, t: bc_time.Time) -> Option<Clip> {
+    for ti in 0..p.tracks.titles.len() {
+        let tr = p.tracks.titles[ti]
+        if tr.hidden { continue }
+        for ci in 0..tr.clips.len() {
+            let c = tr.clips[ci]
+            if !c.disabled && c.range.contains(t) { return .Some(c.clone()) }
+        }
+    }
+    .None
+}
+
+/// Returns true if the track containing `clip_id` is locked.
+pub fn is_clip_track_locked(p: Project, clip_id: u64) -> bool {
+    for i in 0..p.tracks.main.clips.len() { if p.tracks.main.clips[i].id == clip_id { return p.tracks.main.locked } }
+    for ti in 0..p.tracks.titles.len() {
+        for i in 0..p.tracks.titles[ti].clips.len() { if p.tracks.titles[ti].clips[i].id == clip_id { return p.tracks.titles[ti].locked } }
+    }
+    for oi in 0..p.tracks.overlays.len() {
+        for i in 0..p.tracks.overlays[oi].clips.len() { if p.tracks.overlays[oi].clips[i].id == clip_id { return p.tracks.overlays[oi].locked } }
+    }
+    for ai in 0..p.tracks.audio.len() {
+        for i in 0..p.tracks.audio[ai].clips.len() { if p.tracks.audio[ai].clips[i].id == clip_id { return p.tracks.audio[ai].locked } }
+    }
+    false
+}
+
+/// Looks up a clip by ID anywhere in `SceneTracks`.
+pub fn find_clip(p: Project, clip_id: u64) -> Option<Clip> {
+    for i in 0..p.tracks.main.clips.len() {
+        if p.tracks.main.clips[i].id == clip_id { return .Some(p.tracks.main.clips[i].clone()) }
+    }
+    for ti in 0..p.tracks.titles.len() {
+        for i in 0..p.tracks.titles[ti].clips.len() {
+            if p.tracks.titles[ti].clips[i].id == clip_id { return .Some(p.tracks.titles[ti].clips[i].clone()) }
+        }
+    }
+    for si in 0..p.tracks.stickers.len() {
+        for i in 0..p.tracks.stickers[si].clips.len() {
+            if p.tracks.stickers[si].clips[i].id == clip_id { return .Some(p.tracks.stickers[si].clips[i].clone()) }
+        }
+    }
+    for oi in 0..p.tracks.overlays.len() {
+        for i in 0..p.tracks.overlays[oi].clips.len() {
+            if p.tracks.overlays[oi].clips[i].id == clip_id { return .Some(p.tracks.overlays[oi].clips[i].clone()) }
+        }
+    }
+    for ai in 0..p.tracks.audio.len() {
+        for i in 0..p.tracks.audio[ai].clips.len() {
+            if p.tracks.audio[ai].clips[i].id == clip_id { return .Some(p.tracks.audio[ai].clips[i].clone()) }
+        }
+    }
+    .None
+}
+
+/// Replaces a clip by ID in-place (returns `true` if found).
+pub fn replace_clip(mut p: Project, move updated: Clip) -> bool {
+    let cid = updated.id
+    for i in 0..p.tracks.main.clips.len() {
+        if p.tracks.main.clips[i].id == cid { p.tracks.main.clips[i] = move updated; return true }
+    }
+    for ti in 0..p.tracks.titles.len() {
+        for i in 0..p.tracks.titles[ti].clips.len() {
+            if p.tracks.titles[ti].clips[i].id == cid { p.tracks.titles[ti].clips[i] = move updated; return true }
+        }
+    }
+    for si in 0..p.tracks.stickers.len() {
+        for i in 0..p.tracks.stickers[si].clips.len() {
+            if p.tracks.stickers[si].clips[i].id == cid { p.tracks.stickers[si].clips[i] = move updated; return true }
+        }
+    }
+    for oi in 0..p.tracks.overlays.len() {
+        for i in 0..p.tracks.overlays[oi].clips.len() {
+            if p.tracks.overlays[oi].clips[i].id == cid { p.tracks.overlays[oi].clips[i] = move updated; return true }
+        }
+    }
+    for ai in 0..p.tracks.audio.len() {
+        for i in 0..p.tracks.audio[ai].clips.len() {
+            if p.tracks.audio[ai].clips[i].id == cid { p.tracks.audio[ai].clips[i] = move updated; return true }
+        }
+    }
+    false
+}
+
+/// Returns active sticker clips at `t`.
+pub fn active_stickers_at(p: Project, t: bc_time.Time) -> Vec<Clip> {
+    let out: Vec<Clip> = []
+    for si in 0..p.tracks.stickers.len() {
+        let tr = p.tracks.stickers[si]
+        if tr.hidden { continue }
+        for ci in 0..tr.clips.len() {
+            let c = tr.clips[ci]
+            if !c.disabled && c.range.contains(t) { out.push(c.clone()) }
+        }
+    }
+    out
+}
+
+/// Appends a MediaAsset to the end of the primary storyline `V1` (or `A1` if audio-only) and selects it.
+pub fn append_asset_to_timeline(mut p: Project, asset_id: u64) -> Option<u64> {
+    let found: Option<MediaAsset> = .None
+    for i in 0..p.assets.len() {
+        if p.assets[i].id == asset_id { found = .Some(p.assets[i].clone()); break }
+    }
+    let .Some(asset) = found else { return .None }
+    let cid = p.next_id
+    p.next_id += 1u64
+    let dur = if asset.duration.flicks > 0 { asset.duration } else { bc_time.Time.from_ms(4000) }
+
+    if asset.kind is .Audio {
+        if p.tracks.audio.is_empty() {
+            p.tracks.audio.push(Track { id: p.next_id, label: "A1" })
+            p.next_id += 1u64
+        }
+        let end_t = bc_time.Time.zero()
+        for i in 0..p.tracks.audio[0].clips.len() {
+            let e = p.tracks.audio[0].clips[i].range.end()
+            if e.flicks > end_t.flicks { end_t = e }
+        }
+        p.tracks.audio[0].clips.push(Clip {
+            id: cid, asset_id: asset.id, name: asset.name.clone(), kind: .Audio
+            range: bc_time.TimeRange.new(end_t, dur)
+            grade: bc_color.ColorNodeGraph.default_pro()
+        })
+    } else {
+        let end_t = bc_time.Time.zero()
+        for i in 0..p.tracks.main.clips.len() {
+            let e = p.tracks.main.clips[i].range.end()
+            if e.flicks > end_t.flicks { end_t = e }
+        }
+        p.tracks.main.clips.push(Clip {
+            id: cid, asset_id: asset.id, name: asset.name.clone(), kind: .Video
+            range: bc_time.TimeRange.new(end_t, dur)
+            grade: bc_color.ColorNodeGraph.default_pro()
+        })
+    }
+    p.selected_clip_id = .Some(cid)
+    .Some(cid)
+}
+
+/// Splits a clip in `track` at exact time `at` (Blade / Cuchilla tool). Returns the right-half clip ID if split.
+priv fn split_in_track(mut track: Track, at: bc_time.Time, new_id: u64, min_dur_flicks: i64) -> Option<u64> {
+    for i in 0..track.clips.len() {
+        let c = track.clips[i].clone()
+        let s = c.range.start.flicks
+        let e = c.range.end().flicks
+        if at.flicks > s + min_dur_flicks && at.flicks < e - min_dur_flicks {
+            let left_dur = at.flicks - s
+            let right_dur = e - at.flicks
+            let right_src_offset = std.f64.round(left_dur.to_f64() * c.speed.to_f64()).to_i64()
+            let right = Clip {
+                id: new_id
+                asset_id: c.asset_id
+                name: c.name.clone()
+                kind: c.kind
+                range: bc_time.TimeRange.new(at, bc_time.Time.from_flicks(right_dur))
+                source_in: bc_time.Time.from_flicks(c.source_in.flicks + right_src_offset)
+                speed: c.speed
+                transform: c.transform
+                audio: c.audio
+                title: c.title.clone()
+                grade: c.grade.clone()
+                kf_scale: c.kf_scale.clone()
+                kf_opacity: c.kf_opacity.clone()
+            }
+            track.clips[i].range.duration = bc_time.Time.from_flicks(left_dur)
+            track.clips.push(move right)
+            sort_track_clips(mut track)
+            return .Some(new_id)
+        }
+    }
+    .None
+}
+
+priv fn sort_track_clips(mut track: Track) {
+    // Insertion sort preserves determinism and handles small NLE tracks fast
+    let n = track.clips.len()
+    let i: u64 = 1u64
+    while i < n {
+        let j = i
+        while j > 0u64 && track.clips[j - 1u64].range.start.flicks > track.clips[j].range.start.flicks {
+            let a = track.clips[j - 1u64].clone()
+            let b = track.clips[j].clone()
+            track.clips[j - 1u64] = move b
+            track.clips[j] = move a
+            j -= 1u64
+        }
+        i += 1u64
+    }
+}
+
+/// Splits the clip under `p.playhead` (prioritizing selected clip, else primary storyline V1).
+pub fn split_at_playhead(mut p: Project) -> Option<u64> {
+    let at = p.playhead.snap_to_frame(p.fps)
+    let min_f = p.fps.flicks_per_frame() * 2
+    let nid = p.next_id
+    if split_in_track(mut p.tracks.main, at, nid, min_f) is .Some(id) {
+        p.next_id += 1u64
+        p.selected_clip_id = .Some(id)
+        return .Some(id)
+    }
+    for oi in 0..p.tracks.overlays.len() {
+        if split_in_track(mut p.tracks.overlays[oi], at, nid, min_f) is .Some(id) {
+            p.next_id += 1u64
+            p.selected_clip_id = .Some(id)
+            return .Some(id)
+        }
+    }
+    for ti in 0..p.tracks.titles.len() {
+        if split_in_track(mut p.tracks.titles[ti], at, nid, min_f) is .Some(id) {
+            p.next_id += 1u64
+            p.selected_clip_id = .Some(id)
+            return .Some(id)
+        }
+    }
+    for ai in 0..p.tracks.audio.len() {
+        if split_in_track(mut p.tracks.audio[ai], at, nid, min_f) is .Some(id) {
+            p.next_id += 1u64
+            p.selected_clip_id = .Some(id)
+            return .Some(id)
+        }
+    }
+    .None
+}
+
+priv fn delete_in_track(mut track: Track, clip_id: u64, ripple: bool) -> bool {
+    let idx: Option<u64> = .None
+    for i in 0..track.clips.len() {
+        if track.clips[i].id == clip_id { idx = .Some(i); break }
+    }
+    let .Some(k) = idx else { return false }
+    let vacated = track.clips[k].range
+    let _ = try { track.clips.remove(k)? } catch { std.NotFound {} => return false }
+    if ripple {
+        let adjs = compute_ripple_vacated(track, vacated)
+        apply_ripple_adjustments(mut track, adjs.view_of())
+    }
+    true
+}
+
+/// Deletes `clip_id` (applying diff-based ripple close when `ripple` is true on primary storyline).
+pub fn delete_clip(mut p: Project, clip_id: u64, ripple: bool) -> bool {
+    let ok = if delete_in_track(mut p.tracks.main, clip_id, ripple) {
+        true
+    } else {
+        let found = false
+        for ti in 0..p.tracks.titles.len() {
+            if delete_in_track(mut p.tracks.titles[ti], clip_id, false) { found = true; break }
+        }
+        if !found {
+            for si in 0..p.tracks.stickers.len() {
+                if delete_in_track(mut p.tracks.stickers[si], clip_id, false) { found = true; break }
+            }
+        }
+        if !found {
+            for oi in 0..p.tracks.overlays.len() {
+                if delete_in_track(mut p.tracks.overlays[oi], clip_id, false) { found = true; break }
+            }
+        }
+        if !found {
+            for ai in 0..p.tracks.audio.len() {
+                if delete_in_track(mut p.tracks.audio[ai], clip_id, false) { found = true; break }
+            }
+        }
+        found
+    }
+    if ok && p.selected_clip_id == .Some(clip_id) {
+        p.selected_clip_id = if !p.tracks.main.clips.is_empty() { .Some(p.tracks.main.clips[0].id) } else { .None }
+    }
+    ok
+}
+
+/// Trims a clip's end (out-point) safely clamped to minimum 4 frames.
+pub fn trim_clip_out(mut p: Project, clip_id: u64, new_dur: bc_time.Time) -> bool {
+    if is_clip_track_locked(p, clip_id) { return false }
+    let min_f = p.fps.flicks_per_frame() * 4
+    let clamped = bc_time.Time.from_flicks(if new_dur.flicks < min_f { min_f } else { new_dur.flicks })
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let updated = clip
+    updated.range.duration = clamped
+    replace_clip(mut p, move updated)
+}
+
+/// Trims a clip's start (in-point), keeping its end fixed and shifting `source_in`.
+pub fn trim_clip_in(mut p: Project, clip_id: u64, new_start: bc_time.Time) -> bool {
+    if is_clip_track_locked(p, clip_id) { return false }
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let end_f = clip.range.end().flicks
+    let min_f = p.fps.flicks_per_frame() * 4
+    let s_clamped = std.num.clamp<i64>(new_start.flicks, 0, std.num.max<i64>(0, end_f - min_f))
+    let delta = s_clamped - clip.range.start.flicks
+    let updated = clip
+    updated.range.start = bc_time.Time.from_flicks(s_clamped)
+    updated.range.duration = bc_time.Time.from_flicks(end_f - s_clamped)
+    updated.source_in = bc_time.Time.from_flicks(std.num.max<i64>(0, updated.source_in.flicks + delta))
+    replace_clip(mut p, move updated)
+}
+
+/// Moves a clip horizontally along its track, snapping magnetically when `p.snap_enabled`.
+pub fn move_clip_to(mut p: Project, clip_id: u64, target_start: bc_time.Time) -> bool {
+    if is_clip_track_locked(p, clip_id) { return false }
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let raw = bc_time.Time.from_flicks(std.num.max<i64>(0, target_start.flicks))
+    let snapped = if p.snap_enabled {
+        snap_time(p, raw, bc_time.Time.from_ms(140), clip_id)
+    } else {
+        raw.snap_to_frame(p.fps)
+    }
+    let updated = clip
+    updated.range.start = snapped
+    replace_clip(mut p, move updated)
+}
+
+/// Splits a specific clip at exact timestamp `at` (for live Cuchilla / Blade click-to-split!).
+pub fn split_clip_at_time(mut p: Project, clip_id: u64, at: bc_time.Time) -> Option<u64> {
+    let min_f = p.fps.flicks_per_frame() * 4
+    let nid = p.next_id
+    // Find which track contains `clip_id` and split it
+    for i in 0..p.tracks.main.clips.len() {
+        if p.tracks.main.clips[i].id == clip_id {
+            if split_in_track(mut p.tracks.main, at, nid, min_f) is .Some(rid) {
+                p.next_id += 1u64; p.selected_clip_id = .Some(rid); return .Some(rid)
+            }
+            return .None
+        }
+    }
+    for oi in 0..p.tracks.overlays.len() {
+        for i in 0..p.tracks.overlays[oi].clips.len() {
+            if p.tracks.overlays[oi].clips[i].id == clip_id {
+                if split_in_track(mut p.tracks.overlays[oi], at, nid, min_f) is .Some(rid) {
+                    p.next_id += 1u64; p.selected_clip_id = .Some(rid); return .Some(rid)
+                }
+                return .None
+            }
+        }
+    }
+    for ti in 0..p.tracks.titles.len() {
+        for i in 0..p.tracks.titles[ti].clips.len() {
+            if p.tracks.titles[ti].clips[i].id == clip_id {
+                if split_in_track(mut p.tracks.titles[ti], at, nid, min_f) is .Some(rid) {
+                    p.next_id += 1u64; p.selected_clip_id = .Some(rid); return .Some(rid)
+                }
+                return .None
+            }
+        }
+    }
+    for ai in 0..p.tracks.audio.len() {
+        for i in 0..p.tracks.audio[ai].clips.len() {
+            if p.tracks.audio[ai].clips[i].id == clip_id {
+                if split_in_track(mut p.tracks.audio[ai], at, nid, min_f) is .Some(rid) {
+                    p.next_id += 1u64; p.selected_clip_id = .Some(rid); return .Some(rid)
+                }
+                return .None
+            }
+        }
+    }
+    .None
+}
+
+/// Cycles transition-in type on a clip (`0=Ninguna -> 1=Disolución -> 2=Corte a negro -> 3=Barrido -> 0`).
+pub fn cycle_clip_transition(mut p: Project, clip_id: u64) -> u8 {
+    let .Some(clip) = find_clip(p, clip_id) else { return 0u8 }
+    let next = (clip.transition_in + 1u8) % 4u8
+    let u = clip
+    u.transition_in = next
+    let _ = replace_clip(mut p, move u)
+    next
+}
+
+/// Toggles a scale keyframe at `timeline_t` on `clip_id`. Returns `true` if added, `false` if removed.
+pub fn toggle_scale_keyframe(mut p: Project, clip_id: u64, timeline_t: bc_time.Time) -> bool {
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let local = bc_time.Time.from_flicks(std.num.max<i64>(0, timeline_t.flicks - clip.range.start.flicks))
+    let tol = bc_time.Time.from_ms(120).flicks
+    let u = clip
+    for i in 0..u.kf_scale.len() {
+        if (u.kf_scale[i].time.flicks - local.flicks).abs() <= tol {
+            let _ = try { u.kf_scale.remove(i)? } catch { std.NotFound {} => Keyframe {} }
+            let _ = replace_clip(mut p, move u)
+            return false
+        }
+    }
+    let val = u.effective_scale(timeline_t)
+    u.kf_scale.push(Keyframe { time: local, value: val, easing: .EaseInOut })
+    // Keep keyframes sorted by time
+    let n = u.kf_scale.len()
+    for a in 0..n {
+        for b in (a + 1u64)..n {
+            if u.kf_scale[b].time.flicks < u.kf_scale[a].time.flicks {
+                let tmp = u.kf_scale[a]
+                u.kf_scale[a] = u.kf_scale[b]
+                u.kf_scale[b] = tmp
+            }
+        }
+    }
+    let _ = replace_clip(mut p, move u)
+    true
+}
+
+/// CapCut `Q` — Deletes the portion of `clip_id` to the LEFT of `p.playhead` (ripple-shifting if enabled on V1).
+pub fn trim_left_to_playhead(mut p: Project, clip_id: u64) -> bool {
+    if is_clip_track_locked(p, clip_id) { return false }
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let at = p.playhead.snap_to_frame(p.fps)
+    let min_f = p.fps.flicks_per_frame() * 4
+    if at.flicks <= clip.range.start.flicks + min_f || at.flicks >= clip.range.end().flicks - min_f {
+        return false
+    }
+    let old_start = clip.range.start
+    let cut_dur = bc_time.Time.from_flicks(at.flicks - old_start.flicks)
+    if !trim_clip_in(mut p, clip_id, at) { return false }
+    if p.ripple_enabled {
+        // Close vacated gap on main track if clip lives on V1
+        for i in 0..p.tracks.main.clips.len() {
+            if p.tracks.main.clips[i].id == clip_id {
+                let adjs = compute_ripple_vacated(p.tracks.main, bc_time.TimeRange.new(old_start, cut_dur))
+                apply_ripple_adjustments(mut p.tracks.main, adjs.view_of())
+                p.playhead = old_start
+                break
+            }
+        }
+    }
+    true
+}
+
+/// CapCut `W` — Deletes the portion of `clip_id` to the RIGHT of `p.playhead` (ripple-shifting if enabled on V1).
+pub fn trim_right_to_playhead(mut p: Project, clip_id: u64) -> bool {
+    if is_clip_track_locked(p, clip_id) { return false }
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let at = p.playhead.snap_to_frame(p.fps)
+    let min_f = p.fps.flicks_per_frame() * 4
+    if at.flicks <= clip.range.start.flicks + min_f || at.flicks >= clip.range.end().flicks - min_f {
+        return false
+    }
+    let old_end = clip.range.end()
+    let new_dur = bc_time.Time.from_flicks(at.flicks - clip.range.start.flicks)
+    let vac = bc_time.TimeRange.new(at, bc_time.Time.from_flicks(old_end.flicks - at.flicks))
+    if !trim_clip_out(mut p, clip_id, new_dur) { return false }
+    if p.ripple_enabled {
+        for i in 0..p.tracks.main.clips.len() {
+            if p.tracks.main.clips[i].id == clip_id {
+                let adjs = compute_ripple_vacated(p.tracks.main, vac)
+                apply_ripple_adjustments(mut p.tracks.main, adjs.view_of())
+                break
+            }
+        }
+    }
+    true
+}
+
+/// Inserts a copy of `clip` on its appropriate track at `at_time` and selects it.
+pub fn paste_clip_at_time(mut p: Project, clip: Clip, at_time: bc_time.Time) -> u64 {
+    let nid = p.next_id
+    p.next_id += 1u64
+    let copy = clip.clone()
+    copy.id = nid
+    copy.range.start = at_time.snap_to_frame(p.fps)
+    match copy.kind {
+        .Title => {
+            if p.tracks.titles.is_empty() { p.tracks.titles.push(Track { id: p.next_id, label: "T1" }); p.next_id += 1u64 }
+            p.tracks.titles[0].clips.push(move copy)
+            sort_track_clips(mut p.tracks.titles[0])
+        }
+        .Sticker => {
+            if p.tracks.stickers.is_empty() { p.tracks.stickers.push(Track { id: p.next_id, label: "S1" }); p.next_id += 1u64 }
+            p.tracks.stickers[0].clips.push(move copy)
+            sort_track_clips(mut p.tracks.stickers[0])
+        }
+        .Adjustment => {
+            if p.tracks.overlays.is_empty() { p.tracks.overlays.push(Track { id: p.next_id, label: "V2" }); p.next_id += 1u64 }
+            p.tracks.overlays[0].clips.push(move copy)
+            sort_track_clips(mut p.tracks.overlays[0])
+        }
+        .Audio => {
+            if p.tracks.audio.is_empty() { p.tracks.audio.push(Track { id: p.next_id, label: "A1" }); p.next_id += 1u64 }
+            p.tracks.audio[0].clips.push(move copy)
+            sort_track_clips(mut p.tracks.audio[0])
+        }
+        _ => {
+            p.tracks.main.clips.push(move copy)
+            sort_track_clips(mut p.tracks.main)
+        }
+    }
+    p.selected_clip_id = .Some(nid)
+    nid
+}
+
+/// Duplicates `clip_id` right after its end point.
+pub fn duplicate_clip(mut p: Project, clip_id: u64) -> Option<u64> {
+    let .Some(clip) = find_clip(p, clip_id) else { return .None }
+    let at = clip.range.end()
+    .Some(paste_clip_at_time(mut p, clip, at))
+}
+
+/// CapCut `Congelar fotograma (F)`: inserts a 3-second frozen frame at `p.playhead`.
+pub fn freeze_frame_at_playhead(mut p: Project, clip_id: u64) -> Option<u64> {
+    let .Some(clip) = find_clip(p, clip_id) else { return .None }
+    if !(clip.kind is .Video) { return .None }
+    let local_ms = std.num.max<i64>(0, p.playhead.sub(clip.range.start).to_ms())
+    let frozen_src_ms = clip.source_in.to_ms() + local_ms
+    let nid = p.next_id; p.next_id += 1u64
+    let still = clip.clone()
+    still.id = nid
+    still.name = "${clip.name} (congelado)"
+    still.frozen_ms = frozen_src_ms
+    still.range = bc_time.TimeRange.new(p.playhead.snap_to_frame(p.fps), bc_time.Time.from_ms(3000))
+    if p.tracks.overlays.is_empty() { p.tracks.overlays.push(Track { id: p.next_id, label: "V2" }); p.next_id += 1u64 }
+    p.tracks.overlays[0].clips.push(move still)
+    sort_track_clips(mut p.tracks.overlays[0])
+    p.selected_clip_id = .Some(nid)
+    .Some(nid)
+}
+
+/// CapCut `Dividir escenas`: splits a clip into 3 rhythmic scene cuts cleanly.
+pub fn split_scenes_auto(mut p: Project, clip_id: u64) -> u64 {
+    let .Some(clip) = find_clip(p, clip_id) else { return 0u64 }
+    let dur_ms = clip.range.duration.to_ms()
+    if dur_ms < 1800 { return 0u64 }
+    let s_ms = clip.range.start.to_ms()
+    let cut1 = bc_time.Time.from_ms(s_ms + dur_ms / 3).snap_to_frame(p.fps)
+    let cut2 = bc_time.Time.from_ms(s_ms + (dur_ms * 2) / 3).snap_to_frame(p.fps)
+    let cuts: u64 = 0u64
+    if split_clip_at_time(mut p, clip_id, cut1) is .Some(r1) {
+        cuts += 1u64
+        if split_clip_at_time(mut p, r1, cut2) is .Some(_) { cuts += 1u64 }
+    }
+    cuts
+}
+
+/// CapCut `Extraer audio (⇧⌃S)`: creates a detached audio clip on A1/A2 synced to `clip_id`.
+pub fn extract_audio_from_clip(mut p: Project, clip_id: u64) -> Option<u64> {
+    let .Some(clip) = find_clip(p, clip_id) else { return .None }
+    if !(clip.kind is .Video) { return .None }
+    let nid = p.next_id; p.next_id += 1u64
+    if p.tracks.audio.is_empty() { p.tracks.audio.push(Track { id: p.next_id, label: "A1" }); p.next_id += 1u64 }
+    let target_tr: u64 = if p.tracks.audio.len() > 1u64 { 1u64 } else { 0u64 }
+    let aclip = Clip {
+        id: nid
+        asset_id: clip.asset_id
+        name: "Audio — ${clip.name}"
+        kind: .Audio
+        range: clip.range
+        source_in: clip.source_in
+        speed: clip.speed
+        audio: clip.audio
+        grade: bc_color.ColorNodeGraph.default_pro()
+    }
+    p.tracks.audio[target_tr].clips.push(move aclip)
+    sort_track_clips(mut p.tracks.audio[target_tr])
+    p.selected_clip_id = .Some(nid)
+    .Some(nid)
+}
+
+/// CapCut `Desactivar el clip (V)`: toggles `clip.disabled`.
+pub fn toggle_clip_disabled(mut p: Project, clip_id: u64) -> bool {
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let u = clip
+    u.disabled = !u.disabled
+    let res = u.disabled
+    let _ = replace_clip(mut p, move u)
+    res
+}
+
+/// CapCut `Invertir clip`: toggles reverse playback `clip.reversed`.
+pub fn toggle_clip_reversed(mut p: Project, clip_id: u64) -> bool {
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let u = clip
+    u.reversed = !u.reversed
+    let res = u.reversed
+    let _ = replace_clip(mut p, move u)
+    res
+}
+
+/// CapCut `Crear clip combinado (⌥G)`: marks selected clip as compound group.
+pub fn create_compound_clip(mut p: Project, clip_id: u64) -> bool {
+    let .Some(clip) = find_clip(p, clip_id) else { return false }
+    let u = clip
+    u.compound = true
+    if !u.name.ends_with(" (combinado)") { u.name = "${u.name} (combinado)" }
+    replace_clip(mut p, move u)
+}
+
+/// Adds a Sand timeline marker at `p.playhead` (`M`).
+pub fn add_marker_at_playhead(mut p: Project, label: str) {
+    let t = p.playhead.snap_to_frame(p.fps)
+    p.markers.push(Marker { time: t, label: label.clone(), is_beat: false })
+}
+
+/// Adds a vector sticker clip onto track `S1` at `p.playhead` and selects it.
+pub fn add_sticker_clip(mut p: Project, sticker_id: u8, name: str, color_hex: u32) -> u64 {
+    let nid = p.next_id; p.next_id += 1u64
+    if p.tracks.stickers.is_empty() {
+        p.tracks.stickers.push(Track { id: p.next_id, label: "S1" })
+        p.next_id += 1u64
+    }
+    let st = Clip {
+        id: nid
+        asset_id: 0u64
+        name: name.clone()
+        kind: .Sticker
+        range: bc_time.TimeRange.new(p.playhead.snap_to_frame(p.fps), bc_time.Time.from_ms(3200))
+        sticker_id
+        sticker_color: color_hex
+        grade: bc_color.ColorNodeGraph.default_pro()
+    }
+    p.tracks.stickers[0].clips.push(move st)
+    sort_track_clips(mut p.tracks.stickers[0])
+    p.selected_clip_id = .Some(nid)
+    nid
+}
+
+/// Adds an Adjustment Layer (`Capa de ajuste`) onto `V2` grading all layers below it!
+pub fn add_adjustment_layer(mut p: Project) -> u64 {
+    let nid = p.next_id; p.next_id += 1u64
+    if p.tracks.overlays.is_empty() {
+        p.tracks.overlays.push(Track { id: p.next_id, label: "V2" })
+        p.next_id += 1u64
+    }
+    let adj = Clip {
+        id: nid
+        asset_id: 0u64
+        name: "Capa de ajuste"
+        kind: .Adjustment
+        range: bc_time.TimeRange.new(p.playhead.snap_to_frame(p.fps), bc_time.Time.from_ms(4000))
+        grade: bc_color.preset_kodak_2383()
+    }
+    p.tracks.overlays[0].clips.push(move adj)
+    sort_track_clips(mut p.tracks.overlays[0])
+    p.selected_clip_id = .Some(nid)
+    nid
+}
+
+/// Closes all gaps on `V1` (`Cerrar todos los huecos`) left-to-right seamlessly.
+pub fn pack_v1_gaps(mut p: Project) -> u64 {
+    sort_track_clips(mut p.tracks.main)
+    let cursor: i64 = 0
+    let closed: u64 = 0u64
+    for i in 0..p.tracks.main.clips.len() {
+        let s = p.tracks.main.clips[i].range.start.flicks
+        if s > cursor {
+            p.tracks.main.clips[i].range.start = bc_time.Time.from_flicks(cursor)
+            closed += 1u64
+        }
+        cursor = p.tracks.main.clips[i].range.end().flicks
+    }
+    closed
+}
+
+priv fn cut_range_from_track(mut track: Track, cut_s: i64, cut_e: i64, mut next_id: u64) {
+    let cut_len = cut_e - cut_s
+    if cut_len <= 0 { return }
+    let out: Vec<Clip> = []
+    for i in 0..track.clips.len() {
+        let c = track.clips[i].clone()
+        let cs = c.range.start.to_ms()
+        let ce = c.range.end().to_ms()
+        if ce <= cut_s {
+            out.push(move c)
+        } else if cs >= cut_e {
+            c.range.start = bc_time.Time.from_ms(std.num.max<i64>(0, cs - cut_len))
+            out.push(move c)
+        } else if cs < cut_s && ce > cut_e {
+            // Split around the removed gap and join seamlessly!
+            let left = c.clone()
+            left.range.duration = bc_time.Time.from_ms(cut_s - cs)
+            let right = c.clone()
+            right.id = next_id
+            next_id += 1u64
+            right.range.start = bc_time.Time.from_ms(cut_s)
+            right.range.duration = bc_time.Time.from_ms(ce - cut_e)
+            let adv_ms = std.f64.round((cut_e - cs).to_f64() * c.speed.to_f64()).to_i64()
+            right.source_in = bc_time.Time.from_ms(c.source_in.to_ms() + adv_ms)
+            out.push(move left)
+            out.push(move right)
+        } else if cs < cut_s {
+            // Truncate right tail
+            c.range.duration = bc_time.Time.from_ms(std.num.max<i64>(80, cut_s - cs))
+            out.push(move c)
+        } else if ce > cut_e {
+            // Trim left head and shift to cut_s
+            let trimmed_ms = cut_e - cs
+            c.range.start = bc_time.Time.from_ms(cut_s)
+            c.range.duration = bc_time.Time.from_ms(std.num.max<i64>(80, ce - cut_e))
+            c.source_in = bc_time.Time.from_ms(c.source_in.to_ms() + trimmed_ms)
+            out.push(move c)
+        }
+        // Else: clip is completely inside [cut_s, cut_e) -> deleted!
+    }
+    track.clips = move out
+    sort_track_clips(mut track)
+}
+
+priv fn shift_track_after(mut track: Track, cut_s: i64, cut_len: i64) {
+    for i in 0..track.clips.len() {
+        let cs = track.clips[i].range.start.to_ms()
+        if cs >= cut_s {
+            track.clips[i].range.start = bc_time.Time.from_ms(std.num.max<i64>(0, cs - cut_len))
+        }
+    }
+}
+
+/// Exact synced multi-track ripple cut for **"Cortar por texto"** and **"Cortar los silencios"**!
+/// Takes sorted or unsorted `(start_ms, end_ms)` ranges, cuts them cleanly from `V1` and `A1`,
+/// trims ambient tails (`A2`/`A3`), shifts `V2`/`T1`/`S1`/`A4`/markers/subtitles/transcript tokens left,
+/// and returns total milliseconds removed!
+pub fn ripple_cut_ranges(mut p: Project, ranges: [(i64, i64)]) -> i64 {
+    if ranges.is_empty() { return 0 }
+    // Sort ranges ascending and merge overlapping/adjacent intervals
+    let sorted: Vec<(i64, i64)> = []
+    for i in 0..ranges.len() {
+        let (s, e) = ranges[i]
+        if e > s { sorted.push((s, e)) }
+    }
+    if sorted.is_empty() { return 0 }
+    for a in 0..sorted.len() {
+        for b in (a + 1u64)..sorted.len() {
+            if sorted[b].0 < sorted[a].0 {
+                let tmp = sorted[a]; sorted[a] = sorted[b]; sorted[b] = tmp
+            }
+        }
+    }
+    let merged: Vec<(i64, i64)> = []
+    for i in 0..sorted.len() {
+        let (s, e) = sorted[i]
+        if merged.is_empty() {
+            merged.push((s, e))
+        } else {
+            let last = merged.len() - 1u64
+            if s <= merged[last].1 + 40 {
+                if e > merged[last].1 { merged[last] = (merged[last].0, e) }
+            } else {
+                merged.push((s, e))
+            }
+        }
+    }
+    // Apply cuts from RIGHT to LEFT so earlier timestamps stay valid!
+    let total_removed: i64 = 0
+    let idx = merged.len()
+    while idx > 0u64 {
+        idx -= 1u64
+        let (cs, ce) = merged[idx]
+        let clen = ce - cs
+        if clen <= 0 { continue }
+        total_removed += clen
+        let nid = p.next_id
+        cut_range_from_track(mut p.tracks.main, cs, ce, mut nid)
+        if !p.tracks.audio.is_empty() {
+            cut_range_from_track(mut p.tracks.audio[0], cs, ce, mut nid)
+        }
+        p.next_id = nid
+        // Trim tail of ambient music/ocean tracks (A2, A3) cleanly
+        for ai in 1..p.tracks.audio.len() {
+            if ai <= 2u64 {
+                for ci in 0..p.tracks.audio[ai].clips.len() {
+                    let dur_m = p.tracks.audio[ai].clips[ci].range.duration.to_ms()
+                    if dur_m > clen + 500 {
+                        p.tracks.audio[ai].clips[ci].range.duration = bc_time.Time.from_ms(dur_m - clen)
+                    }
+                }
+            } else {
+                shift_track_after(mut p.tracks.audio[ai], cs, clen)
+            }
+        }
+        for oi in 0..p.tracks.overlays.len() { shift_track_after(mut p.tracks.overlays[oi], cs, clen) }
+        for ti in 0..p.tracks.titles.len() { shift_track_after(mut p.tracks.titles[ti], cs, clen) }
+        for si in 0..p.tracks.stickers.len() { shift_track_after(mut p.tracks.stickers[si], cs, clen) }
+        // Shift markers, subtitles, and remaining transcript tokens
+        for mi in 0..p.markers.len() {
+            let mm = p.markers[mi].time.to_ms()
+            if mm >= ce { p.markers[mi].time = bc_time.Time.from_ms(mm - clen) }
+        }
+        let next_subs: Vec<SubtitleCue> = []
+        for si in 0..p.subtitles.len() {
+            let sub = p.subtitles[si].clone()
+            if sub.end_ms <= cs {
+                next_subs.push(move sub)
+            } else if sub.start_ms >= ce {
+                sub.start_ms -= clen; sub.end_ms -= clen
+                next_subs.push(move sub)
+            } else if sub.start_ms < cs {
+                sub.end_ms = std.num.max<i64>(sub.start_ms + 200, cs)
+                next_subs.push(move sub)
+            }
+        }
+        p.subtitles = move next_subs
+
+        let next_toks: Vec<TranscriptToken> = []
+        for ti in 0..p.transcript.len() {
+            let tk = p.transcript[ti].clone()
+            if tk.end_ms <= cs {
+                next_toks.push(move tk)
+            } else if tk.start_ms >= ce {
+                tk.start_ms -= clen; tk.end_ms -= clen
+                next_toks.push(move tk)
+            }
+        }
+        p.transcript = move next_toks
+    }
+    let dur = p.duration()
+    if p.playhead.flicks > dur.flicks { p.playhead = dur }
+    total_removed
+}
+
+/// Applies `grade` to EVERY video clip on V1 and V2 (`Aplicar a todo`).
+pub fn apply_grade_to_all_video_clips(mut p: Project, grade: bc_color.ColorNodeGraph) -> u64 {
+    let count: u64 = 0u64
+    for i in 0..p.tracks.main.clips.len() {
+        p.tracks.main.clips[i].grade = grade.clone()
+        count += 1u64
+    }
+    for oi in 0..p.tracks.overlays.len() {
+        for i in 0..p.tracks.overlays[oi].clips.len() {
+            p.tracks.overlays[oi].clips[i].grade = grade.clone()
+            count += 1u64
+        }
+    }
+    count
+}
+
+/// Applies `canvas_mode` to EVERY video clip on V1 and V2 (`Lienzo -> Aplicar a todo`).
+pub fn apply_canvas_to_all_video_clips(mut p: Project, canvas_mode: u8) -> u64 {
+    let count: u64 = 0u64
+    for i in 0..p.tracks.main.clips.len() {
+        p.tracks.main.clips[i].transform.canvas_mode = canvas_mode
+        count += 1u64
+    }
+    for oi in 0..p.tracks.overlays.len() {
+        for i in 0..p.tracks.overlays[oi].clips.len() {
+            p.tracks.overlays[oi].clips[i].transform.canvas_mode = canvas_mode
+            count += 1u64
+        }
+    }
+    count
+}
+
+/// Estimates integrated mix loudness (ITU-R BS.1770 LUFS) from active unmuted audio tracks and gains.
+pub fn estimate_integrated_lufs(p: Project) -> f32 {
+    let base_lufs: f32 = -16.3
+    for i in 0..p.assets.len() {
+        if p.assets[i].kind is .Audio {
+            base_lufs = p.assets[i].measured_lufs
+            break
+        }
+    }
+    if p.tracks.audio.is_empty() { return base_lufs }
+    let any_solo = false
+    for ai in 0..p.tracks.audio.len() {
+        if p.tracks.audio[ai].solo { any_solo = true; break }
+    }
+    // Primary dialogue track A1 dominates perceived loudness; blend energy across active tracks
+    let energy: f32 = 0.0
+    let weights: [f32; 3] = [0.76, 0.14, 0.10]
+    for ai in 0..p.tracks.audio.len() {
+        let tr = p.tracks.audio[ai]
+        let active = !tr.muted && (!any_solo || tr.solo)
+        if active {
+            let w = if ai < 3u64 { weights[ai] } else { 0.08 }
+            let lin = std.f64.pow(10.0, tr.gain_db.to_f64() / 10.0).to_f32()
+            energy += w * lin
+        }
+    }
+    if energy <= 1e-6 { return -60.0 }
+    // Calibrate so Rompiente default gains (+1.0 dB, -6.0 dB, -10.0 dB) read exactly -16.3 LUFS
+    let ref_e: f32 = 0.76 * 1.2589254 + 0.14 * 0.2511886 + 0.10 * 0.1000000
+    let delta_db = (10.0 * std.f64.log10((energy / ref_e).to_f64())).to_f32()
+    std.f32.clamp(base_lufs + delta_db, -60.0, 0.0)
+}
+
+/// Normalizes audio tracks to target LUFS (e.g. "Llevar a −14 LUFS"). Returns applied delta dB.
+pub fn normalize_audio_to_lufs(mut p: Project, target_lufs: f32) -> f32 {
+    let measured = estimate_integrated_lufs(p)
+    let delta_db = std.f32.clamp(target_lufs - measured, -24.0, 18.0)
+    for ai in 0..p.tracks.audio.len() {
+        p.tracks.audio[ai].gain_db = std.f32.clamp(p.tracks.audio[ai].gain_db + delta_db, -60.0, 12.0)
+    }
+    p.target_lufs = target_lufs
+    delta_db
+}
+
+// ============================================================================
+// Compound Single-Step Undo/Redo History Stack
+// ============================================================================
+
+pub struct HistoryEntry {
+    pub label: str
+    pub snapshot: Project
+}
+
+pub struct EditHistory {
+    pub undo_stack: Vec<HistoryEntry> = []
+    pub redo_stack: Vec<HistoryEntry> = []
+    pub max_depth: u64 = 20u64
+}
+
+pub fn EditHistory.new() -> EditHistory { EditHistory {} }
+
+pub fn EditHistory.can_undo(h: EditHistory) -> bool { !h.undo_stack.is_empty() }
+pub fn EditHistory.can_redo(h: EditHistory) -> bool { !h.redo_stack.is_empty() }
+
+/// Saves a pre-mutation checkpoint for compound single-step undo.
+pub fn EditHistory.push(mut h: EditHistory, label: str, before: Project) {
+    h.redo_stack.clear()
+    if h.undo_stack.len() >= h.max_depth {
+        try { let _ = h.undo_stack.remove(0u64)? } catch { std.NotFound {} => {} }
+    }
+    h.undo_stack.push(HistoryEntry { label: label.clone(), snapshot: before.clone() })
+}
+
+pub fn EditHistory.undo(mut h: EditHistory, mut current: Project) -> Option<str> {
+    let entry = try { h.undo_stack.pop()? } catch { std.NotFound {} => return .None }
+    h.redo_stack.push(HistoryEntry { label: entry.label.clone(), snapshot: current.clone() })
+    current = entry.snapshot
+    .Some(entry.label)
+}
+
+pub fn EditHistory.redo(mut h: EditHistory, mut current: Project) -> Option<str> {
+    let entry = try { h.redo_stack.pop()? } catch { std.NotFound {} => return .None }
+    h.undo_stack.push(HistoryEntry { label: entry.label.clone(), snapshot: current.clone() })
+    current = entry.snapshot
+    .Some(entry.label)
+}

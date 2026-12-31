@@ -1,0 +1,12 @@
+Workspace {
+    members: [
+        "pkg/bc_time"
+        "pkg/bc_color"
+        "pkg/bc_timeline"
+        "pkg/bc_media"
+        "pkg/bc_app"
+    ]
+    grants: [
+        Grant { via: ["ui", "objc"], allow_ffi: true }
+    ]
+}

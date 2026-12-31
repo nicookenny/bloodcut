@@ -1,0 +1,239 @@
+/// High-craft procedural cinema test plates for the BloodCut Brand Book project ("Rompiente, corte 03")
+/// so the editor launches instantly with realistic surf/coastal/portrait/sunset footage that animates
+/// smoothly at 24fps and produces rich, calibrated Parade / Waveform / Vectorscope (123° skin line!) signals.
+namespace bc_media
+
+priv fn clamp01(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+/// Renders one of the 6 built-in cinema scenes (`scene_id` 0..5) at time `time_s` into `out_rgba` (`w x h`).
+///   0: "Tubo lento"        — Turquoise ocean wave barrel with foamy crest & surfer silhouette
+///   1: "Dron, orilla"      — Top-down aerial coastal sandbar & teal-white surf foam
+///   2: "Entrevista Mora"   — Lit warm portrait skin-tone subject (calibrated onto 123° Vectorscope I-line!)
+///   3: "Bajada larga"      — Golden-hour cliff horizon & deep blue swell lines
+///   4: "Primera luz"       — Pink-gold sunrise clouds reflected on dark teal Atlantic swell
+///   5: "Bajada a la playa" — Warm wooden boardwalk leading toward sunlit ocean horizon
+pub fn render_synthetic_plate_rgba8(scene_id: u32, time_s: f32, w: u64, h: u64, mut out_rgba: Vec<u8>) {
+    let total = w * h * 4u64
+    if out_rgba.len() != total {
+        out_rgba = Vec.filled<u8>(total, 255u8)
+    }
+    if w == 0u64 || h == 0u64 { return }
+    let inv_w = 1.0 / std.f32.max((w - 1u64).to_f32(), 1.0)
+    let inv_h = 1.0 / std.f32.max((h - 1u64).to_f32(), 1.0)
+    let aspect = w.to_f32() / std.f32.max(h.to_f32(), 1.0)
+    let ph = time_s * 1.4
+
+    for y in 0..h {
+        let ny = y.to_f32() * inv_h
+        let row = y * w
+        for x in 0..w {
+            let nx = x.to_f32() * inv_w
+            let r: f32 = 0.08; let g: f32 = 0.12; let b: f32 = 0.15
+
+            match scene_id {
+                0u32 => {
+                    // "Tubo lento" — Translucent turquoise wave barrel + bright spray crest + skin/board highlight
+                    let curl = std.f32.sin(nx * 3.8 + ny * 1.9 - ph * 0.45) * 0.09
+                    let lip = 0.24 + 0.34 * nx * nx + curl
+                    if ny < lip {
+                        // Bright mist / sunlit spray sky
+                        let t = ny / std.f32.max(lip, 0.05)
+                        r = 0.72 + 0.22 * t
+                        g = 0.84 + 0.12 * t
+                        b = 0.88 + 0.10 * t
+                    } else {
+                        // Translucent barrel turquoise wall -> deep cyan shadow trough
+                        let d = (ny - lip) / std.f32.max(1.0 - lip, 0.05)
+                        let rib = std.f32.sin(ny * 26.0 - nx * 12.0 + ph) * 0.045
+                        let foam = std.f32.exp(-d * 11.0) * (0.75 + 0.25 * std.f32.sin(nx * 32.0 + ph * 2.0))
+                        r = 0.06 + 0.20 * (1.0 - d) + foam * 0.86 + rib
+                        g = 0.32 + 0.44 * (1.0 - d * 0.7) + foam * 0.62 + rib
+                        b = 0.36 + 0.42 * (1.0 - d * 0.6) + foam * 0.58 + rib
+                    }
+                    // Warm backlit surfer/board focal region near center
+                    let sx = (nx - (0.48 + std.f32.sin(ph * 0.4) * 0.03)) * aspect
+                    let sy = ny - 0.56
+                    let sd = std.f32.sqrt(sx * sx + sy * sy)
+                    if sd < 0.18 {
+                        let k = 1.0 - sd / 0.18
+                        let skin = std.f32.pow(k, 1.5)
+                        r = r * (1.0 - skin * 0.7) + 0.78 * skin * 0.7
+                        g = g * (1.0 - skin * 0.7) + 0.56 * skin * 0.7
+                        b = b * (1.0 - skin * 0.7) + 0.44 * skin * 0.7
+                    }
+                }
+                1u32 => {
+                    // "Dron, orilla" — Aerial cream sand diagonal + foamy surf ribbon + deep emerald ocean
+                    let shore = 0.28 + 0.42 * (1.0 - ny) + std.f32.sin(ny * 10.0 + ph * 0.5) * 0.04
+                    let dist = nx - shore
+                    if dist < 0.0 {
+                        // Warm dry-to-wet sand
+                        let w_sand = clamp01(-dist * 3.0)
+                        r = 0.70 + 0.12 * w_sand
+                        g = 0.65 + 0.11 * w_sand
+                        b = 0.57 + 0.10 * w_sand
+                    } else if dist < 0.07 {
+                        // Breaking white foam line
+                        let f = 1.0 - (dist / 0.07)
+                        r = 0.88 * f + 0.18 * (1.0 - f)
+                        g = 0.93 * f + 0.52 * (1.0 - f)
+                        b = 0.94 * f + 0.56 * (1.0 - f)
+                    } else {
+                        // Deep coastal teal-blue ocean
+                        let depth = clamp01((dist - 0.07) * 1.6)
+                        let ripple = std.f32.sin(nx * 36.0 + ny * 18.0 - ph) * 0.03
+                        r = 0.05 + 0.12 * (1.0 - depth) + ripple
+                        g = 0.24 + 0.34 * (1.0 - depth) + ripple
+                        b = 0.30 + 0.36 * (1.0 - depth) + ripple
+                    }
+                }
+                2u32 => {
+                    // "Entrevista Mora" — Cinema portrait: soft coastal studio bokeh + shoulders + sunlit skin (123° I-line)
+                    let bg_glow = std.f32.exp(-((nx - 0.22) * 3.0) * ((nx - 0.22) * 3.0) - ((ny - 0.28) * 3.0) * ((ny - 0.28) * 3.0))
+                    r = 0.12 + 0.15 * (1.0 - ny) + bg_glow * 0.34
+                    g = 0.18 + 0.18 * (1.0 - ny) + bg_glow * 0.24
+                    b = 0.24 + 0.18 * (1.0 - ny) + bg_glow * 0.12
+                    // Shoulders / dark slate coastal jacket
+                    let sx = (nx - 0.50) * aspect
+                    let sy = ny - 0.96
+                    let sd = std.f32.sqrt((sx / 0.62) * (sx / 0.62) + (sy / 0.36) * (sy / 0.36))
+                    if sd < 1.0 && ny > 0.64 {
+                        let rim = clamp01((0.55 - sx) * 0.9) * 0.14
+                        r = 0.11 + rim * 1.1
+                        g = 0.14 + rim
+                        b = 0.18 + rim * 0.8
+                    }
+                    // Neck
+                    if sx.abs() < 0.085 && ny >= 0.52 && ny <= 0.72 {
+                        let nl = clamp01(0.55 - sx * 3.0)
+                        r = 0.62 * (0.35 + 0.65 * nl)
+                        g = 0.43 * (0.35 + 0.65 * nl)
+                        b = 0.34 * (0.35 + 0.65 * nl)
+                    }
+                    // Hair silhouette behind head
+                    let hx = (nx - 0.50) * aspect
+                    let hy = ny - 0.39
+                    let hd_hair = std.f32.sqrt((hx / 0.24) * (hx / 0.24) + ((hy + 0.02) / 0.28) * ((hy + 0.02) / 0.28))
+                    if hd_hair < 1.0 {
+                        r = 0.14 + 0.08 * clamp01(-hx * 3.0)
+                        g = 0.11 + 0.06 * clamp01(-hx * 3.0)
+                        b = 0.09 + 0.04 * clamp01(-hx * 3.0)
+                    }
+                    // Sunlit face (warm key light from left, hitting Rec.709 123° skin line!)
+                    let fd = std.f32.sqrt((hx / 0.17) * (hx / 0.17) + ((hy - 0.02) / 0.22) * ((hy - 0.02) / 0.22))
+                    if fd < 1.0 {
+                        let z = std.f32.sqrt(std.f32.max(0.0, 1.0 - fd * fd))
+                        let key_l = clamp01(-0.48 * (hx / 0.17) - 0.22 * (hy / 0.22) + 0.76 * z)
+                        let spec = std.f32.pow(key_l, 14.0) * 0.18
+                        r = 0.80 * (0.28 + 0.72 * key_l) + spec
+                        g = 0.56 * (0.28 + 0.72 * key_l) + spec * 0.90
+                        b = 0.44 * (0.28 + 0.72 * key_l) + spec * 0.84
+                    }
+                }
+                3u32 => {
+                    // "Bajada larga" — Golden hour sky + warm ochre coastal headland + deep indigo ocean
+                    if ny < 0.52 {
+                        let t = ny / 0.52
+                        r = 0.22 + 0.68 * t * t
+                        g = 0.26 + 0.44 * t * t
+                        b = 0.42 + 0.14 * t
+                    } else {
+                        let t = (ny - 0.52) / 0.48
+                        let swell = std.f32.sin(ny * 42.0 - ph * 1.5) * 0.04
+                        let glint = std.f32.exp(-((nx - 0.55) * 5.0) * ((nx - 0.55) * 5.0)) * (1.0 - t * 0.6)
+                        r = 0.08 + glint * 0.68 + swell
+                        g = 0.14 + glint * 0.46 + swell
+                        b = 0.22 + glint * 0.22 + swell
+                    }
+                }
+                4u32 => {
+                    // "Primera luz" — Signature Brand Book sunrise ocean (pink-amber clouds + glowing sun + dark teal waves!)
+                    if ny < 0.58 {
+                        let t = ny / 0.58
+                        let cloud = std.f32.sin(nx * 9.0 + ph * 0.15)
+                            * std.f32.cos(ny * 12.0 - nx * 4.0)
+                        let c_mask = clamp01(cloud * 0.5 + 0.5)
+                        // Deep slate zenith to peach-rose horizon
+                        r = 0.16 + 0.58 * t * t + c_mask * (0.24 * t + 0.08)
+                        g = 0.24 + 0.38 * t * t + c_mask * (0.14 * t + 0.05)
+                        b = 0.36 + 0.20 * t + c_mask * 0.08
+                        // Bright sunrise sun core (triggers film halation!)
+                        let dx = (nx - 0.52) * aspect
+                        let dy = ny - 0.54
+                        let d = std.f32.sqrt(dx * dx + dy * dy)
+                        if d < 0.34 {
+                            let glow = std.f32.pow(1.0 - d / 0.34, 2.2)
+                            r += glow * 0.92
+                            g += glow * 0.72
+                            b += glow * 0.50
+                        }
+                    } else {
+                        let t = (ny - 0.58) / 0.42
+                        let wave = std.f32.sin(ny * 48.0 + nx * 10.0 - ph * 1.8) * 0.045
+                        let refl = std.f32.exp(-((nx - 0.52) * 3.8) * ((nx - 0.52) * 3.8)) * (1.0 - t * 0.55)
+                        r = 0.06 + refl * 0.72 + wave * 0.6
+                        g = 0.15 + refl * 0.46 + wave * 0.8
+                        b = 0.19 + refl * 0.32 + wave
+                    }
+                }
+                _ => {
+                    // "Bajada a la playa" — Sunlit boardwalk perspective + green dunes + bright beach sky
+                    if ny < 0.42 {
+                        let t = ny / 0.42
+                        r = 0.34 + 0.48 * t
+                        g = 0.56 + 0.32 * t
+                        b = 0.76 + 0.18 * t
+                    } else {
+                        let t = (ny - 0.42) / 0.58
+                        let half_path = 0.05 + 0.34 * t
+                        let dx = (nx - 0.5).abs()
+                        if dx < half_path {
+                            // Sun-bleached warm cedar planks
+                            let plank = if ((ny * 40.0).to_u64() % 2u64) == 0u64 { 0.04 } else { -0.02 }
+                            r = 0.74 - 0.14 * t + plank
+                            g = 0.63 - 0.12 * t + plank
+                            b = 0.48 - 0.10 * t + plank
+                        } else {
+                            // Coastal grass & warm sand dunes
+                            let grass = std.f32.sin(nx * 28.0 + ny * 16.0) * 0.04
+                            r = 0.24 + 0.12 * t + grass
+                            g = 0.42 + 0.08 * t + grass
+                            b = 0.18 + 0.06 * t
+                        }
+                    }
+                }
+            }
+
+            let o = (row + x) * 4u64
+            out_rgba[o] = std.f32.round(clamp01(r) * 255.0).to_u8()
+            out_rgba[o + 1u64] = std.f32.round(clamp01(g) * 255.0).to_u8()
+            out_rgba[o + 2u64] = std.f32.round(clamp01(b) * 255.0).to_u8()
+            out_rgba[o + 3u64] = 255u8
+        }
+    }
+}
+
+/// Generates realistic multi-peak RMS waveform envelope values (`0..1`) for timeline audio tracks.
+pub fn synthetic_waveform_peaks(seed: u32, count: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(count)
+    for i in 0..count {
+        let t = i.to_f64() * 0.28 + seed.to_f64() * 3.1
+        let env = match seed {
+            0u32 => {
+                // Dialogue bursts ("Voz de Mora") with natural pauses
+                let burst = std.f64.sin(i.to_f64() * 0.14)
+                if burst < -0.15 { 0.08 } else { 0.25 + 0.65 * std.f64.sin(t * 2.3).abs() * (0.4 + 0.6 * burst.abs()) }
+            }
+            1u32 => {
+                // Rhythmic ambient bed ("Marea baja")
+                0.22 + 0.42 * std.f64.sin(t * 0.7).abs() + 0.18 * std.f64.cos(t * 3.1).abs()
+            }
+            _ => {
+                // Slow rolling ocean surf ("Olas")
+                0.18 + 0.50 * (0.5 + 0.5 * std.f64.sin(i.to_f64() * 0.09)) * (0.6 + 0.4 * std.f64.sin(t * 1.9).abs())
+            }
+        }
+        out.push(std.f32.clamp(env.to_f32(), 0.05, 0.98))
+    }
+    out
+}

@@ -1,0 +1,586 @@
+/// BloodCut `Color` Workspace — 1:1 with `BloodCut brand book.pdf` Page 19 Left:
+///   - Left `92 pt` clean clip thumbnail rail (crimson selection ring, zero text clutter!)
+///   - Center large Metal GPU viewport with interactive Cortina A/B wipe + clean bottom bar
+///     (clip name left, `Cortina` & `Original` centered, clipped-whites warning in `signal` right)
+///   - Right stacked live Video Scopes ALWAYS on `#0A0A0B`: `Parade` top, `Vectorscopio | Histograma`
+///     bottom with `"Piel"` label in `sand` right at the 123° line!
+///   - Bottom Color Deck: `NodeChain` (`• Entrada — • Primarias — • Curvas — • HSL — • Look`) left,
+///     `Desactivar   Restablecer` right; `Primarias` shows all 4 clean Color Wheels (`Lift`, `Gamma`,
+///     `Gain`, `Offset` — NO crosshair inside disc!) + 5 exact SliderRows (`Exposición`, `Contraste`,
+///     `Temperatura`, `Tinte`, `Saturación`).
+namespace bc_app
+
+pub fn draw_color_workspace(s: AppState, mut v: ui.View<Msg>, pal: Palette) {
+    let graph = active_color_graph(s)
+    let win_w = std.f32.max(v.width(), 1020.0)
+    let win_h = std.f32.max(v.height(), 640.0)
+    let rail_w: f32 = 92.0
+    let scopes_w = std.f32.clamp(s.color_scopes_w, 220.0, std.f32.min(400.0, win_w * 0.30))
+    let deck_h = std.f32.clamp(s.color_deck_h, 210.0, std.f32.min(360.0, win_h * 0.45))
+    let avail_vp_w = std.f32.max(win_w - 16.0 - rail_w - scopes_w - 16.0, 260.0)
+    let avail_vp_h = std.f32.max(win_h - 12.0 - 38.0 - 8.0 - deck_h - 8.0, 200.0)
+
+    v.col("color_root", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        v.row("color_top", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            draw_color_clip_rail(s, rail_w, mut v, pal)
+            v.spacer("c_sp_l", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+            draw_color_viewport(s, graph, avail_vp_w, avail_vp_h, mut v, pal)
+            // Draggable 8 pt splitter between Color Viewport and Scopes!
+            bc_v_splitter(mut v, "sp_col_sc", pal) { _, x => .Some(.ResizeColorScopes { w: (win_w - 12.0) - x }) }
+            draw_color_scopes_panel(s, scopes_w, avail_vp_h, mut v, pal)
+        }
+        // Draggable 8 pt splitter between Top Row and Color Deck!
+        bc_h_splitter(mut v, "sp_col_dk", pal) { _, y => .Some(.ResizeColorDeck { h: (win_h - 12.0) - y }) }
+        draw_color_deck(s, graph, win_w, deck_h, mut v, pal)
+    }
+}
+
+/// 1:1 Page 19 Left: pure clean vertical strip of 16:9 clip thumbnails, crimson outline on active clip.
+priv fn draw_color_clip_rail(s: AppState, rail_w: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.all(8.0), clip_children: true })
+    let th_w = rail_w - 16.0
+    let th_h = std.f32.round(th_w * 9.0 / 16.0)
+    v.col("clip_rail", ui.Box { w: .Fixed { pt: rail_w }, h: .Fill, gap: 8.0, style: panel_st }) { mut v =>
+        v.scroll("rail_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            let sel_clip = selected_or_active_clip(s)
+            for i in 0..s.proj.tracks.main.clips.len() {
+                let c = s.proj.tracks.main.clips[i]
+                let is_sel = if sel_clip is .Some(sc) { sc.id == c.id } else { i == 0u64 }
+                let th_slot = thumb_slot_for_asset_id(s, c.asset_id)
+                let fr_st = v.style(ui.Style {
+                    bg: .Some(pal.raised)
+                    radius: 5.0
+                    border: if is_sel { .Some(pal.crimson) } else { .None }
+                    border_w: if is_sel { 2.0 } else { 0.0 }
+                    clip_children: true
+                })
+                v.col_ix(i, ui.Box { w: .Fixed { pt: th_w }, h: .Fixed { pt: th_h }, style: fr_st }) { mut v =>
+                    v.on_click(.SelectClip { id: c.id })
+                    v.image("th", ui.Size { w: th_w, h: th_h }, ui.ImageId.external(ui.ExternalSlot { raw: th_slot }))
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 Page 19 Left Center Metal Viewport + Draggable Cortina Wipe + Real Video Frame Scrubber!
+priv fn draw_color_viewport(s: AppState, _graph: bc_color.ColorNodeGraph, avail_w: f32, avail_h: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 8.0 }, clip_children: true })
+    let (vp_w, vp_h) = fit_aspect_box(avail_w - 36.0, avail_h - 86.0, s.proj.aspect)
+    v.col("col_vp_panel", ui.Box { w: .Fill, h: .Fill, justify: .SpaceBetween, align: .Center, style: panel_st }) { mut v =>
+        v.col("col_stage_wrap", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let stage_st = v.style(ui.Style { bg: .Some(pal.scope_ground), radius: 4.0, clip_children: true })
+            let pw = if _graph.nodes.len() > 3u64 { _graph.nodes[3].window } else { bc_color.PowerWindow.none() }
+            let pw_active = (s.active_node_ix == 3u64) && !(pw.shape is .None)
+            v.stack("col_stage", ui.Box { w: .Fixed { pt: vp_w }, h: .Fixed { pt: vp_h }, style: stage_st }) { mut v =>
+                v.on_drag { ev =>
+                    if ev.kind is .Cancel { .None }
+                    else {
+                        let rx = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(ev.rect.w, 1.0), 0.02, 0.98)
+                        let ry = std.f32.clamp((ev.y - ev.rect.y) / std.f32.max(ev.rect.h, 1.0), 0.02, 0.98)
+                        if s.eyedropper_active { .Some(.SampleQualifierAt { u: rx, v: ry }) }
+                        else if pw_active { .Some(.DragPowerWindowCenter { cx: rx, cy: ry }) }
+                        else { .Some(.SetWipeX { x: std.f32.clamp(rx, 0.05, 0.95) }) }
+                    }
+                }
+                v.image("col_img", ui.Size { w: vp_w, h: vp_h }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_VIEWPORT }))
+
+                // Live Power Window wireframe + center handle overlay on Viewport (`ColorHSL.jpg`)!
+                if pw_active {
+                    v.canvas("pw_wire", ui.Size { w: vp_w, h: vp_h }) { mut c, _ =>
+                        let cx = pw.cx * vp_w; let cy = pw.cy * vp_h
+                        let rx = pw.rx * vp_w; let ry = pw.ry * vp_h
+                        let wst = ui.canvas.StrokeStyle { width: 1.8, ink: pal.sand }
+                        match pw.shape {
+                            .Circle => {
+                                c.arc(ui.canvas.Pt.new(cx, cy), std.f32.min(rx, ry), 0.0, 6.28318, wst)
+                                c.arc(ui.canvas.Pt.new(cx, cy), std.f32.min(rx, ry) * (1.0 + pw.softness), 0.0, 6.28318, ui.canvas.StrokeStyle { width: 1.0, ink: pal.sand.with_alpha(0.45) })
+                            }
+                            .LinearRect => {
+                                c.line(ui.canvas.Pt.new(cx - rx, cy - ry), ui.canvas.Pt.new(cx + rx, cy - ry), wst)
+                                c.line(ui.canvas.Pt.new(cx + rx, cy - ry), ui.canvas.Pt.new(cx + rx, cy + ry), wst)
+                                c.line(ui.canvas.Pt.new(cx + rx, cy + ry), ui.canvas.Pt.new(cx - rx, cy + ry), wst)
+                                c.line(ui.canvas.Pt.new(cx - rx, cy + ry), ui.canvas.Pt.new(cx - rx, cy - ry), wst)
+                            }
+                            .Gradient => {
+                                c.line(ui.canvas.Pt.new(0.0, cy), ui.canvas.Pt.new(vp_w, cy), wst)
+                                c.line(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(cx, cy + 28.0), wst)
+                            }
+                            _ => {}
+                        }
+                        c.arc(ui.canvas.Pt.new(cx, cy), 5.0, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.from_rgb(0xffffffu32, 0.95) })
+                    }
+                    v.decorative()
+                }
+
+                if s.wipe_enabled && !s.show_original && !s.hsl_mask_view {
+                    let wx = vp_w * s.wipe_x
+                    let cy = vp_h * 0.5
+                    v.canvas("wipe_line", ui.Size { w: vp_w, h: vp_h }) { mut c, _ =>
+                        let white = ui.Color.from_rgb(0xffffffu32, 0.92)
+                        c.line(ui.canvas.Pt.new(wx, 0.0), ui.canvas.Pt.new(wx, cy - 13.0), ui.canvas.StrokeStyle { width: 1.5, ink: white })
+                        c.line(ui.canvas.Pt.new(wx, cy + 13.0), ui.canvas.Pt.new(wx, vp_h), ui.canvas.StrokeStyle { width: 1.5, ink: white })
+                        c.arc(ui.canvas.Pt.new(wx, cy), 13.0, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 1.8, ink: white })
+                        paint_bc_icon(mut c, .Cortina, wx - 7.5, cy - 7.5, 15.0, white, false)
+                    }
+                    v.decorative()
+                }
+            }
+        }
+
+        // Interactive Real Video Frame Scrubber inside Color (scrub any frame of the real video live!)
+        let total_ms = std.num.max<i64>(s.proj.duration().to_ms(), 1000)
+        let ph_r = std.f32.clamp(s.proj.playhead.to_ms().to_f32() / total_ms.to_f32(), 0.0, 1.0)
+        let scrub_w = std.f32.max(avail_w - 170.0, 120.0)
+        v.row("col_scrub", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0 }) { mut v =>
+            v.col("c_play", ui.Box { w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(pal.raised), hover_bg: .Some(pal.well), corners: .Circle }) }) { mut v =>
+                v.on_click(.TogglePlay)
+                draw_bc_icon(mut v, "cp", if s.playing { .Pausar } else { .Reproducir }, 11.0, pal.ink, true)
+            }
+            v.text("c_tc", fmt_short_tc(s.proj.playhead, s.proj.fps), v.style(ui.Style { color: .Some(pal.ink2), font: font_ruler() }))
+            v.stack("c_bar", ui.Box { w: .Fixed { pt: scrub_w }, h: .Fixed { pt: 16.0 } }) { mut v =>
+                v.on_drag { ev =>
+                    if ev.kind is .Cancel { .None }
+                    else {
+                        let r = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(ev.rect.w, 1.0), 0.0, 1.0)
+                        .Some(.SeekRatio { ratio: r })
+                    }
+                }
+                v.row("cr", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                    v.rect("r", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(pal.well), radius: 1.5 }) })
+                }
+                let cp = v.style(ui.Style { pad: ui.Insets { left: (scrub_w - 6.0) * ph_r, top: 0.0, right: 0.0, bottom: 0.0 } })
+                v.row("ct", ui.Box { w: .Fill, h: .Fill, align: .Center, style: cp }) { mut v =>
+                    v.rect("t", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(pal.crimson), radius: 2.0 }) })
+                }
+            }
+        }
+
+        // Bottom Bar: Clip name left | `Cortina` & `Original` centered | QC warning right!
+        let clip_nm = if selected_or_active_clip(s) is .Some(c) { c.name.clone() } else { "Sin clip" }
+        v.row("col_vp_bar", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("cv_l", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                v.text("cnm", clip_nm, v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+            }
+            v.row("cv_c", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                bc_button_quiet(mut v, "w_btn", "Cortina", s.wipe_enabled && !s.hsl_mask_view, pal, .ToggleWipe)
+                bc_button_quiet(mut v, "o_btn", "Original", s.show_original, pal, .ToggleOriginal)
+                if s.hsl_mask_view {
+                    bc_button_quiet(mut v, "m_btn", "Máscara a la vista", true, pal, .ToggleHslMaskView)
+                } else if s.eyedropper_active {
+                    v.text("ey_h", "Tocá un color en la imagen", v.style(ui.Style { color: .Some(pal.sand), font: font_clip() }))
+                }
+            }
+            v.row("cv_r", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End }) { mut v =>
+                if s.frame_stats.clipped_high_pct > 1.0 && (s.qc_mode is .Normal) {
+                    v.text("cw", "Blancos quemados: ${fmt_dec1(s.frame_stats.clipped_high_pct, false)} %", v.style(ui.Style { color: .Some(pal.signal), font: font_clip() }))
+                } else {
+                    let qc_lbl = match s.qc_mode { .Normal => "Falso color", .FalseColor => "Falso color", .Zebra => "Cebra 95 %" }
+                    bc_button_quiet(mut v, "qc_btn", qc_lbl, !(s.qc_mode is .Normal), pal, .CycleQcMode)
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 Page 19 Left Right Stacked Scopes — Dynamically sized to `scopes_w` so NEVER clipped!
+priv fn draw_color_scopes_panel(s: AppState, scopes_w: f32, avail_h: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.all(12.0), clip_children: true })
+    let sc_w = std.f32.max(scopes_w - 24.0, 160.0)
+    let sc_h = std.f32.clamp((avail_h - 92.0) * 0.48, 100.0, 178.0)
+    v.col("scopes_panel", ui.Box { w: .Fixed { pt: scopes_w }, h: .Fill, gap: 8.0, style: panel_st }) { mut v =>
+        v.row("sc_top_hd", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 14.0 }) { mut v =>
+            bc_text_tab(mut v, "st_par", "Parade", s.scope_top is .Parade, false, pal, .SetScopeTop { mode: .Parade })
+            bc_text_tab(mut v, "st_wav", "Onda", s.scope_top is .WaveformLuma, false, pal, .SetScopeTop { mode: .WaveformLuma })
+        }
+        let sc_box_st = v.style(ui.Style { bg: .Some(pal.scope_ground), radius: 6.0, clip_children: true })
+        v.col("sc_top_box", ui.Box { w: .Fixed { pt: sc_w }, h: .Fixed { pt: sc_h }, style: sc_box_st }) { mut v =>
+            v.image("sc_top_img", ui.Size { w: sc_w, h: sc_h }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_SCOPE_TOP }))
+        }
+
+        v.row("sc_bot_hd", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 14.0 }) { mut v =>
+            bc_text_tab(mut v, "sb_vec", "Vectorscopio", s.scope_bot is .Vectorscope, false, pal, .SetScopeBot { mode: .Vectorscope })
+            bc_text_tab(mut v, "sb_his", "Histograma", s.scope_bot is .Histogram, false, pal, .SetScopeBot { mode: .Histogram })
+        }
+        v.stack("sc_bot_box", ui.Box { w: .Fixed { pt: sc_w }, h: .Fixed { pt: sc_h }, style: sc_box_st }) { mut v =>
+            v.image("sc_bot_img", ui.Size { w: sc_w, h: sc_h }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_SCOPE_BOT }))
+            if s.scope_bot is .Vectorscope {
+                let pp = v.style(ui.Style { pad: ui.Insets { left: sc_w * 0.30, top: 8.0, right: 0.0, bottom: 0.0 } })
+                v.row("piel_lbl", ui.Box { w: .Fill, h: .Hug, style: pp }) { mut v =>
+                    v.text("pl", "Piel", v.style(ui.Style { color: .Some(pal.sand), font: font_ruler() }))
+                }
+            }
+        }
+    }
+}
+
+/// Bottom Color Deck — Responsive to `win_w` & `deck_h` so ALL 4 wheels + 5 sliders NEVER clip off right edge!
+priv fn draw_color_deck(s: AppState, graph: bc_color.ColorNodeGraph, win_w: f32, deck_h: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let panel_st = v.style(ui.Style { bg: .Some(pal.surface), radius: 10.0, pad: ui.Insets.xy(16.0, 12.0), clip_children: true })
+    v.col("color_deck", ui.Box { w: .Fill, h: .Fixed { pt: deck_h }, gap: 10.0, style: panel_st }) { mut v =>
+        v.row("deck_hd", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.row("node_chain", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 0.0 }) { mut v =>
+                let count = std.num.min<u64>(graph.nodes.len(), 5u64)
+                for ni in 0..count {
+                    let nd = graph.nodes[ni]
+                    let is_act = s.active_node_ix == ni
+                    let modified = nd.has_changes()
+                    let chip_st = v.style(ui.Style {
+                        bg: .Some(if is_act { pal.raised } else { ui.Color.clear() })
+                        hover_bg: .Some(pal.raised)
+                        radius: 6.0
+                        pad: ui.Insets.xy(10.0, 0.0)
+                    })
+                    v.row_ix(ni, ui.Box { w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center, gap: 6.0, style: chip_st }) { mut v =>
+                        v.on_click(.SelectNode { ix: ni })
+                        let dot_col = if !nd.enabled { pal.ink3.with_alpha(0.35) } else if modified { pal.node_on } else { pal.ink3 }
+                        v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(dot_col), corners: .Circle }) })
+                        let txt_col = if !nd.enabled { pal.ink3 } else if is_act { pal.ink } else { pal.ink2 }
+                        v.text("lbl", nd.label, v.style(ui.Style { color: .Some(txt_col), font: font_body_strong() }))
+                    }
+                    if ni + 1u64 < count {
+                        v.rect("conn_${ni}", ui.Box { w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 2.0 }, style: v.style(ui.Style { bg: .Some(pal.well) }) })
+                    }
+                }
+            }
+
+            v.row("deck_actions", ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                let act_enabled = if s.active_node_ix < graph.nodes.len() { graph.nodes[s.active_node_ix].enabled } else { true }
+                bc_button_quiet(mut v, "nd_all", "Aplicar a todo", false, pal, .ApplyColorToAll)
+                bc_button_quiet(mut v, "nd_tog", if act_enabled { "Desactivar" } else { "Activar" }, !act_enabled, pal, .ToggleNodeEnabled)
+                bc_button_quiet(mut v, "nd_rst", "Restablecer", false, pal, .ResetActiveNode)
+            }
+        }
+
+        let node = if s.active_node_ix < graph.nodes.len() { graph.nodes[s.active_node_ix].clone() } else { bc_color.ColorNode.new(1u64, "Primarias") }
+        match s.active_node_ix {
+            0u64 => draw_node_entrada_deck(s, node, mut v, pal)
+            1u64 => draw_node_primarias_deck(s, node, win_w, deck_h, mut v, pal)
+            2u64 => draw_node_curvas_deck(s, node, mut v, pal)
+            3u64 => draw_node_hsl_deck(s, node, mut v, pal)
+            _ => draw_node_look_deck(node, mut v, pal)
+        }
+    }
+}
+
+/// Node 1 (`Primarias`) — Dynamically scales wheel diameter + slider width to NEVER clip at any screen width!
+priv fn draw_node_primarias_deck(s: AppState, node: bc_color.ColorNode, win_w: f32, deck_h: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let sl_panel_w = std.f32.clamp(win_w * 0.24, 248.0, 340.0)
+    let sl_track_w = std.f32.clamp(sl_panel_w - 170.0, 74.0, 156.0)
+    let wheels_avail = std.f32.max(win_w - 48.0 - sl_panel_w - 24.0, 380.0)
+    let max_wh_by_w = (wheels_avail - 48.0) / 4.0
+    let max_wh_by_h = deck_h - 118.0
+    let wheel_sz = std.f32.clamp(std.f32.min(max_wh_by_w, max_wh_by_h), 88.0, 142.0)
+
+    v.row("prim_body", ui.Box { w: .Fill, h: .Fill, gap: 20.0, align: .Center }) { mut v =>
+        v.row("wheels_row", ui.Box { w: .Fill, h: .Fill, justify: .SpaceAround, align: .Center, gap: 10.0 }) { mut v =>
+            draw_color_wheel_unit(s, 0u8, "Lift", node.primary.lift_y, false, wheel_sz, mut v, pal)
+            draw_color_wheel_unit(s, 1u8, "Gamma", node.primary.gamma_y, false, wheel_sz, mut v, pal)
+            draw_color_wheel_unit(s, 2u8, "Gain", node.primary.gain_y, true, wheel_sz, mut v, pal)
+            draw_color_wheel_unit(s, 3u8, "Offset", node.primary.offset_y, false, wheel_sz, mut v, pal)
+        }
+
+        v.col("prim_sliders", ui.Box { w: .Fixed { pt: sl_panel_w }, h: .Fill, gap: 12.0, justify: .Center }) { mut v =>
+            bc_slider_row(mut v, "p_exp", "Exposición", node.primary.exposure, -3.0, 3.0, 0.0, fmt_ev(node.primary.exposure), sl_track_w, pal) { x => .SetExposure { v: x } }
+            bc_slider_row(mut v, "p_con", "Contraste", node.primary.contrast, 0.25, 2.0, 1.0, fmt_dec2(node.primary.contrast, false), sl_track_w, pal) { x => .SetContrast { v: x } }
+            bc_slider_row(mut v, "p_tmp", "Temperatura", node.primary.temp, -100.0, 100.0, 0.0, fmt_int(node.primary.temp, true), sl_track_w, pal) { x => .SetTemp { v: x } }
+            bc_slider_row(mut v, "p_tnt", "Tinte", node.primary.tint, -100.0, 100.0, 0.0, fmt_int(node.primary.tint, true), sl_track_w, pal) { x => .SetTint { v: x } }
+            bc_slider_row(mut v, "p_sat", "Saturación", node.primary.saturation, 0.0, 2.0, 1.0, fmt_pct(node.primary.saturation * 100.0), sl_track_w, pal) { x => .SetSaturation { v: x } }
+        }
+    }
+}
+
+priv fn draw_color_wheel_unit(s: AppState, which: u8, title: str, master_v: f32, is_gain: bool, sz: f32, mut v: ui.View<Msg>, pal: Palette) {
+    let wi = which.to_u64()
+    let wx = s.wheel_x[wi]
+    let wy = s.wheel_y[wi]
+    let half = sz * 0.5
+    let puck_x = half + wx * (half - 12.0)
+    let puck_y = half + wy * (half - 12.0)
+    let min_m: f32 = if is_gain { 0.2 } else { -0.5 }
+    let max_m: f32 = if is_gain { 2.0 } else { 0.5 }
+    let orig_m: f32 = if is_gain { 1.0 } else { 0.0 }
+
+    v.col("wh_${which}", ui.Box { w: .Fixed { pt: sz + 8.0 }, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+        v.text("t", title, v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+
+        v.stack("wh_disc", ui.Box { w: .Fixed { pt: sz }, h: .Fixed { pt: sz } }) { mut v =>
+            v.on_drag { ev =>
+                if ev.kind is .Cancel { .None }
+                else {
+                    let cx = ev.rect.x + ev.rect.w * 0.5
+                    let cy = ev.rect.y + ev.rect.h * 0.5
+                    let rad = std.f32.max(ev.rect.w * 0.5 - 10.0, 1.0)
+                    .Some(.DragWheel { which, x: (ev.x - cx) / rad, y: (ev.y - cy) / rad })
+                }
+            }
+            v.image("disc_img", ui.Size { w: sz, h: sz }, ui.ImageId.external(ui.ExternalSlot { raw: SLOT_WHEEL }))
+            v.canvas("puck_cv", ui.Size { w: sz, h: sz }) { mut c, _ =>
+                c.arc(ui.canvas.Pt.new(puck_x, puck_y), 7.0, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 2.3, ink: pal.ink })
+            }
+            v.decorative()
+        }
+
+        let ratio = std.f32.clamp((master_v - min_m) / std.f32.max(max_m - min_m, 1e-4), 0.0, 1.0)
+        let orig_r = std.f32.clamp((orig_m - min_m) / std.f32.max(max_m - min_m, 1e-4), 0.0, 1.0)
+        let bar_w = std.f32.max(sz - 6.0, 72.0)
+        let lo_r = std.f32.min(ratio, orig_r)
+        let hi_r = std.f32.max(ratio, orig_r)
+        v.stack("wh_master", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 16.0 } }) { mut v =>
+            v.on_drag { ev =>
+                if ev.kind is .Cancel { .None }
+                else {
+                    let r = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(ev.rect.w, 1.0), 0.0, 1.0)
+                    .Some(.SetWheelMaster { which, v: min_m + r * (max_m - min_m) })
+                }
+            }
+            v.row("mr", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                v.rect("r", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(pal.well), radius: 1.5 }) })
+            }
+            let fw = bar_w * (hi_r - lo_r)
+            if fw > 0.5 {
+                let fp = v.style(ui.Style { pad: ui.Insets { left: bar_w * lo_r, top: 0.0, right: 0.0, bottom: 0.0 } })
+                v.row("mf", ui.Box { w: .Fill, h: .Fill, align: .Center, style: fp }) { mut v =>
+                    v.rect("f", ui.Box { w: .Fixed { pt: fw }, h: .Fixed { pt: 3.0 }, style: v.style(ui.Style { bg: .Some(pal.ink2), radius: 1.5 }) })
+                }
+            }
+            let tp = v.style(ui.Style { pad: ui.Insets { left: (bar_w - 6.0) * ratio, top: 0.0, right: 0.0, bottom: 0.0 } })
+            v.row("mt", ui.Box { w: .Fill, h: .Fill, align: .Center, style: tp }) { mut v =>
+                v.rect("t", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 12.0 }, style: v.style(ui.Style { bg: .Some(pal.ink), radius: 3.0 }) })
+            }
+        }
+    }
+}
+
+/// Node 0 (`Entrada`): CST Camera Space -> DaVinci Wide Gamut + 6-Zone `JzAzBz` HDR Stops.
+priv fn draw_node_entrada_deck(_s: AppState, node: bc_color.ColorNode, mut v: ui.View<Msg>, pal: Palette) {
+    v.row("ent_body", ui.Box { w: .Fill, h: .Fill, gap: 28.0 }) { mut v =>
+        v.col("cst_col", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fill, gap: 10.0 }) { mut v =>
+            v.text("cst_hd", "Espacio de entrada (DWG / DI)", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+            let cur_lbl = if !node.cst_in.enabled { "Rec.709 directo" } else { "DaVinci Wide Gamut + DRT" }
+            v.text("cst_cur", cur_lbl, v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+            v.row("cst_r1", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                bc_button_secondary(mut v, "cst_0", "Rec.709 directo", true, pal, .ApplyCstPreset { idx: 0u8 })
+                bc_button_secondary(mut v, "cst_1", "Apple Log → DWG", true, pal, .ApplyCstPreset { idx: 1u8 })
+            }
+            v.row("cst_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                bc_button_secondary(mut v, "cst_2", "Sony S-Log3 → DWG", true, pal, .ApplyCstPreset { idx: 2u8 })
+                bc_button_secondary(mut v, "cst_3", "ARRI LogC3 → DWG", true, pal, .ApplyCstPreset { idx: 3u8 })
+            }
+        }
+        v.col("hdr_col", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            v.text("hdr_hd", "Zonas HDR en pasos de luz (JzAzBz)", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+            v.row("hdr_grid", ui.Box { w: .Fill, h: .Hug, gap: 24.0 }) { mut v =>
+                v.col("hdr_l", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                    bc_slider_row(mut v, "hz_0", "Negro", node.hdr.black.exposure_stops, -2.0, 2.0, 0.0, fmt_ev(node.hdr.black.exposure_stops), 150.0, pal) { x => .SetHdrZoneExp { zone: 0u8, stops: x } }
+                    bc_slider_row(mut v, "hz_1", "Oscuro", node.hdr.dark.exposure_stops, -2.0, 2.0, 0.0, fmt_ev(node.hdr.dark.exposure_stops), 150.0, pal) { x => .SetHdrZoneExp { zone: 1u8, stops: x } }
+                    bc_slider_row(mut v, "hz_2", "Sombra", node.hdr.shadow.exposure_stops, -2.0, 2.0, 0.0, fmt_ev(node.hdr.shadow.exposure_stops), 150.0, pal) { x => .SetHdrZoneExp { zone: 2u8, stops: x } }
+                }
+                v.col("hdr_r", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                    bc_slider_row(mut v, "hz_3", "Luz", node.hdr.light.exposure_stops, -2.0, 2.0, 0.0, fmt_ev(node.hdr.light.exposure_stops), 150.0, pal) { x => .SetHdrZoneExp { zone: 3u8, stops: x } }
+                    bc_slider_row(mut v, "hz_4", "Alta luz", node.hdr.highlight.exposure_stops, -2.0, 2.0, 0.0, fmt_ev(node.hdr.highlight.exposure_stops), 150.0, pal) { x => .SetHdrZoneExp { zone: 4u8, stops: x } }
+                    bc_slider_row(mut v, "hz_5", "Especular", node.hdr.specular.exposure_stops, -2.0, 2.0, 0.0, fmt_ev(node.hdr.specular.exposure_stops), 150.0, pal) { x => .SetHdrZoneExp { zone: 5u8, stops: x } }
+                }
+            }
+        }
+    }
+}
+
+priv fn active_curve_pts(c: bc_color.CurvesGrade, ch: u8) -> [f32; 5] {
+    let pts = match ch {
+        0u8 => c.y_pts, 1u8 => c.r_pts, 2u8 => c.g_pts, 3u8 => c.b_pts
+        4u8 => c.hue_vs_sat, 5u8 => c.lum_vs_sat, 6u8 => c.hue_vs_hue, 7u8 => c.hue_vs_lum, _ => c.sat_vs_sat
+    }
+    let flat = ch >= 4u8
+    if pts.len() >= 5u64 { [pts[0].y, pts[1].y, pts[2].y, pts[3].y, pts[4].y] }
+    else if flat { [0.5, 0.5, 0.5, 0.5, 0.5] } else { [0.0, 0.25, 0.5, 0.75, 1.0] }
+}
+
+/// Node 2 (`Curvas`): All 6 Resolve modes (`YRGB`, `Tono×Tono`, `Tono×Sat`, `Tono×Lum`, `Lum×Sat`, `Sat×Sat`) +
+/// Luma/Hue rainbow bar + `Recorte suave` 4 sliders + `Punto X de 5` / `Restablecer punto`!
+priv fn draw_node_curvas_deck(s: AppState, node: bc_color.ColorNode, mut v: ui.View<Msg>, pal: Palette) {
+    let ys = active_curve_pts(node.curves, s.curve_ch)
+    let curve_ink = match s.curve_ch {
+        1u8 => pal.scope_red, 2u8 => pal.scope_green, 3u8 => pal.scope_blue
+        4u8 | 6u8 | 7u8 => pal.sand, _ => ui.Color.from_rgb(0xf3f1ecu32, 1.0)
+    }
+
+    v.row("curv_body", ui.Box { w: .Fill, h: .Fill, gap: 22.0 }) { mut v =>
+        v.col("cv_left", ui.Box { w: .Fixed { pt: 480.0 }, h: .Fill, gap: 6.0 }) { mut v =>
+            v.row("cv_modes", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+                let mnames: [str; 6] = ["YRGB", "Tono × Tono", "Tono × Sat", "Tono × Lum", "Lum × Sat", "Sat × Sat"]
+                for mi in 0..6u64 {
+                    bc_text_tab(mut v, "cm_${mi}", mnames[mi], s.curve_mode == mi.to_u8(), false, pal, .SetCurveMode { mode: mi.to_u8() })
+                }
+            }
+            if s.curve_mode == 0u8 {
+                v.row("cv_sub", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    bc_button_quiet(mut v, "cs_y", "Luma Y", s.curve_ch == 0u8, pal, .SetCurveChannel { ch: 0u8 })
+                    bc_button_quiet(mut v, "cs_r", "Rojo", s.curve_ch == 1u8, pal, .SetCurveChannel { ch: 1u8 })
+                    bc_button_quiet(mut v, "cs_g", "Verde", s.curve_ch == 2u8, pal, .SetCurveChannel { ch: 2u8 })
+                    bc_button_quiet(mut v, "cs_b", "Azul", s.curve_ch == 3u8, pal, .SetCurveChannel { ch: 3u8 })
+                }
+            }
+            let cw: f32 = 476.0
+            let ch: f32 = if s.curve_mode == 0u8 { 132.0 } else { 156.0 }
+            let box_st = v.style(ui.Style { bg: .Some(pal.scope_ground), radius: 6.0, clip_children: true })
+            v.stack("cv_box", ui.Box { w: .Fixed { pt: cw }, h: .Fixed { pt: ch }, style: box_st }) { mut v =>
+                v.on_drag { ev =>
+                    if ev.kind is .Cancel { .None }
+                    else {
+                        let rx = std.f32.clamp((ev.x - ev.rect.x) / std.f32.max(ev.rect.w, 1.0), 0.0, 1.0)
+                        let ry = 1.0 - std.f32.clamp((ev.y - ev.rect.y) / std.f32.max(ev.rect.h, 1.0), 0.0, 1.0)
+                        let pi = std.num.min<u64>(std.f32.round(rx * 4.0).to_u64(), 4u64)
+                        .Some(.DragCurvePt { pt_ix: pi, y: ry })
+                    }
+                }
+                v.canvas("cv_draw", ui.Size { w: cw, h: ch }) { mut c, _ =>
+                    let grid = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(0xffffffu32, 0.08) }
+                    for gi in 1..4u64 {
+                        let gx = cw * (gi.to_f32() * 0.25); let gy = ch * (gi.to_f32() * 0.25)
+                        c.line(ui.canvas.Pt.new(gx, 0.0), ui.canvas.Pt.new(gx, ch), grid)
+                        c.line(ui.canvas.Pt.new(0.0, gy), ui.canvas.Pt.new(cw, gy), grid)
+                    }
+                    // Hue spectrum bar at bottom for Hue×Hue / Hue×Sat / Hue×Lum modes!
+                    if s.curve_mode >= 1u8 && s.curve_mode <= 3u8 {
+                        let hcols: [u32; 6] = [0xe04a4au32, 0xd9be43u32, 0x52b86du32, 0x45b8b8u32, 0x4e84e6u32, 0xd95ba8u32]
+                        let seg_w = cw / 6.0
+                        for hi in 0..6u64 {
+                            let hc = ui.Color.from_rgb(hcols[hi], 0.72)
+                            let x0 = hi.to_f32() * seg_w; let x1 = x0 + seg_w
+                            c.tri_solid(ui.canvas.Pt.new(x0, ch - 5.0), ui.canvas.Pt.new(x1, ch - 5.0), ui.canvas.Pt.new(x1, ch), hc, 0u32)
+                            c.tri_solid(ui.canvas.Pt.new(x0, ch - 5.0), ui.canvas.Pt.new(x1, ch), ui.canvas.Pt.new(x0, ch), hc, 0u32)
+                        }
+                    }
+                    let ref_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(0xffffffu32, 0.16) }
+                    if s.curve_ch >= 4u8 { c.line(ui.canvas.Pt.new(0.0, ch * 0.5), ui.canvas.Pt.new(cw, ch * 0.5), ref_st) }
+                    else { c.line(ui.canvas.Pt.new(0.0, ch), ui.canvas.Pt.new(cw, 0.0), ref_st) }
+                    let c_st = ui.canvas.StrokeStyle { width: 2.2, ink: curve_ink }
+                    let pts_vec: Vec<bc_color.CurvePt> = [
+                        bc_color.CurvePt.new(0.0, ys[0]), bc_color.CurvePt.new(0.25, ys[1]),
+                        bc_color.CurvePt.new(0.5, ys[2]), bc_color.CurvePt.new(0.75, ys[3]),
+                        bc_color.CurvePt.new(1.0, ys[4]),
+                    ]
+                    let lut = bc_color.bake_curve_lut256(pts_vec.view_of())
+                    let prev_p = ui.canvas.Pt.new(0.0, (1.0 - lut[0]) * ch)
+                    for si in 1..25u64 {
+                        let tx = si.to_f32() / 24.0
+                        let li = std.num.min<u64>((si * 255u64) / 24u64, 255u64)
+                        let cur_p = ui.canvas.Pt.new(tx * cw, (1.0 - lut[li]) * ch)
+                        c.line(prev_p, cur_p, c_st)
+                        prev_p = cur_p
+                    }
+                    for pi in 0..5u64 {
+                        let p_col = if pi == s.selected_curve_pt { pal.crimson } else { curve_ink }
+                        c.arc(ui.canvas.Pt.new((pi.to_f32() * 0.25) * cw, (1.0 - ys[pi]) * ch), 4.5, 0.0, 6.28318, ui.canvas.StrokeStyle { width: 2.2, ink: p_col })
+                    }
+                }
+            }
+        }
+        // Right column: `Recorte suave` (4 sliders!) + `Punto X de 5` / `Restablecer punto`!
+        v.col("cv_right", ui.Box { w: .Fill, h: .Fill, gap: 10.0, justify: .Center }) { mut v =>
+            v.row("pt_ctrl", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("pt_l", "Punto ${s.selected_curve_pt + 1u64} de 5", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                v.row("pt_bs", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                    for pi in 0..5u64 {
+                        bc_button_quiet(mut v, "sp_${pi}", "${pi + 1u64}", s.selected_curve_pt == pi, pal, .SelectCurvePt { ix: pi })
+                    }
+                    bc_button_secondary(mut v, "rst_pt", "Restablecer", false, pal, .ResetSelectedCurvePt)
+                }
+            }
+            v.text("sc_hd", "Recorte suave", v.style(ui.Style { color: .Some(pal.ink2), font: font_label() }))
+            bc_slider_row(mut v, "sc_hi", "Techo luces", node.curves.soft_clip_high, 0.5, 1.0, 1.0, fmt_pct(node.curves.soft_clip_high * 100.0), 170.0, pal) { val => .SetSoftClip { which: 0u8, v: val } }
+            bc_slider_row(mut v, "sc_hs", "Suav. arriba", node.curves.soft_clip_high_soft, 0.0, 0.5, 0.0, fmt_pct(node.curves.soft_clip_high_soft * 100.0), 170.0, pal) { val => .SetSoftClip { which: 1u8, v: val } }
+            bc_slider_row(mut v, "sc_lo", "Piso sombras", node.curves.soft_clip_low, 0.0, 0.5, 0.0, fmt_pct(node.curves.soft_clip_low * 100.0), 170.0, pal) { val => .SetSoftClip { which: 2u8, v: val } }
+            bc_slider_row(mut v, "sc_ls", "Suav. abajo", node.curves.soft_clip_low_soft, 0.0, 0.5, 0.0, fmt_pct(node.curves.soft_clip_low_soft * 100.0), 170.0, pal) { val => .SetSoftClip { which: 3u8, v: val } }
+        }
+    }
+}
+
+/// Node 3 (`HSL`): 8-Band HSL + ColorSlice Density + Full `Calificador` (Eyedropper, Invertir, Ver máscara, 3 ranges)
+/// + Interactive `Ventana de potencia` (4 shapes + Invertir + Suavidad)!
+priv fn draw_node_hsl_deck(s: AppState, node: bc_color.ColorNode, mut v: ui.View<Msg>, pal: Palette) {
+    let band_names: [str; 8] = ["Rojo", "Naranja", "Amarillo", "Verde", "Cian", "Azul", "Violeta", "Magenta"]
+    let band_hex: [u32; 8] = [0xe04a4au32, 0xe8863au32, 0xd9be43u32, 0x52b86du32, 0x45b8b8u32, 0x4e84e6u32, 0x9b66e0u32, 0xd95ba8u32]
+    let cur = node.hsl8.band_at(s.hsl_band)
+
+    v.row("hsl_body", ui.Box { w: .Fill, h: .Fill, gap: 22.0 }) { mut v =>
+        v.col("hsl_l", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            v.row("hsl_swatches", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+                for bi in 0..8u64 {
+                    let is_b = s.hsl_band == bi
+                    let sw_st = v.style(ui.Style { bg: .Some(if is_b { pal.well } else { pal.raised }), radius: 6.0, pad: ui.Insets.xy(7.0, 5.0) })
+                    v.row_ix(bi, ui.Box { w: .Hug, h: .Hug, align: .Center, gap: 5.0, style: sw_st }) { mut v =>
+                        v.on_click(.SelectHslBand { band: bi })
+                        v.rect("d", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(band_hex[bi], 1.0)), corners: .Circle }) })
+                        v.text("n", band_names[bi], v.style(ui.Style { color: .Some(if is_b { pal.ink } else { pal.ink2 }), font: font_clip() }))
+                    }
+                }
+            }
+            bc_slider_row(mut v, "h_hue", "Tono", cur.hue, -100.0, 100.0, 0.0, fmt_int(cur.hue, true), 420.0, pal) { x => .SetHslHue { v: x } }
+            bc_slider_row(mut v, "h_sat", "Saturación", cur.sat, -100.0, 100.0, 0.0, fmt_int(cur.sat, true), 420.0, pal) { x => .SetHslSat { v: x } }
+            bc_slider_row(mut v, "h_lum", "Luminancia", cur.lum, -100.0, 100.0, 0.0, fmt_int(cur.lum, true), 420.0, pal) { x => .SetHslLum { v: x } }
+            bc_slider_row(mut v, "h_den", "Densidad", node.hsl8.slice_density, -1.0, 1.0, 0.0, fmt_dec2(node.hsl8.slice_density, true), 420.0, pal) { x => .SetSliceDensity { v: x } }
+        }
+
+        // Right column: Calificador + Ventana de potencia
+        v.col("hsl_r", ui.Box { w: .Fixed { pt: 400.0 }, h: .Fill, gap: 8.0 }) { mut v =>
+            v.row("q_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("sec_hd", "Calificador", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                v.row("q_acts", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                    bc_button_quiet(mut v, "q_eye", "Tomar muestra", s.eyedropper_active, pal, .ToggleEyedropper)
+                    bc_button_quiet(mut v, "q_inv", "Invertir", node.qualifier.invert, pal, .ToggleQualifierInvert)
+                    bc_button_quiet(mut v, "q_msk", "Ver máscara", s.hsl_mask_view, pal, .ToggleHslMaskView)
+                }
+            }
+            bc_slider_row(mut v, "q_hw", "Ancho tono", node.qualifier.hue_width, 5.0, 180.0, 40.0, "${fmt_int(node.qualifier.hue_width, false)}°", 210.0, pal) { x => .SetQualifierParam { which: 0u8, v: x } }
+            bc_slider_row(mut v, "q_sl", "Sat. mín.", node.qualifier.sat_low, 0.0, 0.9, 0.1, fmt_pct(node.qualifier.sat_low * 100.0), 210.0, pal) { x => .SetQualifierParam { which: 1u8, v: x } }
+
+            v.row("pw_hd", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("pw_l", "Ventana de potencia", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+                bc_button_quiet(mut v, "pw_inv", "Invertir", node.window.invert, pal, .TogglePowerWindowInvert)
+            }
+            v.row("pw_btns", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                bc_button_quiet(mut v, "pw_0", "Ninguna", node.window.shape is .None, pal, .SetPowerWindowShape { shape: .None })
+                bc_button_quiet(mut v, "pw_1", "Círculo", node.window.shape is .Circle, pal, .SetPowerWindowShape { shape: .Circle })
+                bc_button_quiet(mut v, "pw_2", "Rect.", node.window.shape is .LinearRect, pal, .SetPowerWindowShape { shape: .LinearRect })
+                bc_button_quiet(mut v, "pw_3", "Degradado", node.window.shape is .Gradient, pal, .SetPowerWindowShape { shape: .Gradient })
+            }
+            bc_slider_row(mut v, "pw_soft", "Suavidad", node.window.softness, 0.02, 0.60, 0.15, fmt_pct(node.window.softness * 100.0), 210.0, pal) { x => .SetWindowSoftness { v: x } }
+        }
+    }
+}
+
+/// Node 4 (`Look`): Film Look Creator + `.cube` 3D LUT Import / Bake 33³ (LUT buttons live cleanly here!).
+priv fn draw_node_look_deck(node: bc_color.ColorNode, mut v: ui.View<Msg>, pal: Palette) {
+    v.row("look_body", ui.Box { w: .Fill, h: .Fill, gap: 28.0 }) { mut v =>
+        v.col("look_presets", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fill, gap: 8.0 }) { mut v =>
+            v.text("lp_hd", "Película y LUT (${node.film.stock.label()})", v.style(ui.Style { color: .Some(pal.ink), font: font_body_strong() }))
+            v.row("lp_r1", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                bc_button_secondary(mut v, "lp_0", "Kodak 2383", true, pal, .ApplyLookPreset { idx: 0u8 })
+                bc_button_secondary(mut v, "lp_1", "Fuji 3513DI", true, pal, .ApplyLookPreset { idx: 1u8 })
+            }
+            v.row("lp_r2", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                bc_button_secondary(mut v, "lp_2", "Bleach Bypass", true, pal, .ApplyLookPreset { idx: 2u8 })
+                bc_button_secondary(mut v, "lp_4", "Neutro", true, pal, .ApplyLookPreset { idx: 4u8 })
+            }
+            v.row("lp_lut", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                bc_button_secondary(mut v, "lut_in", "Cargar .cube", true, pal, .ImportCubeLut)
+                bc_button_secondary(mut v, "lut_out", "Exportar .cube", true, pal, .ExportCubeLut)
+            }
+        }
+        v.row("look_sl", ui.Box { w: .Fill, h: .Fill, gap: 24.0 }) { mut v =>
+            v.col("ls_l", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                bc_slider_row(mut v, "f_stk", "Intensidad", node.film.stock_blend, 0.0, 1.0, 0.0, fmt_pct(node.film.stock_blend * 100.0), 150.0, pal) { x => .SetStockBlend { v: x } }
+                bc_slider_row(mut v, "f_hal", "Halación", node.film.halation, 0.0, 1.0, 0.0, fmt_pct(node.film.halation * 100.0), 150.0, pal) { x => .SetHalation { v: x } }
+                bc_slider_row(mut v, "f_blm", "Bloom", node.film.bloom, 0.0, 1.0, 0.0, fmt_pct(node.film.bloom * 100.0), 150.0, pal) { x => .SetBloom { v: x } }
+                bc_slider_row(mut v, "f_grn", "Grano 35 mm", node.film.grain, 0.0, 1.0, 0.0, fmt_pct(node.film.grain * 100.0), 150.0, pal) { x => .SetGrain { v: x } }
+            }
+            v.col("ls_r", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                bc_slider_row(mut v, "f_vig", "Viñeta", node.film.vignette, -1.0, 1.0, 0.0, fmt_dec2(node.film.vignette, true), 150.0, pal) { x => .SetVignette { v: x } }
+                bc_slider_row(mut v, "f_shp", "Nitidez Y", node.film.sharpen, 0.0, 1.0, 0.0, fmt_pct(node.film.sharpen * 100.0), 150.0, pal) { x => .SetSharpen { v: x } }
+                bc_slider_row(mut v, "f_mtd", "Detalle medios", node.film.midtone_detail, -1.0, 1.0, 0.0, fmt_dec2(node.film.midtone_detail, true), 150.0, pal) { x => .SetMidtoneDetail { v: x } }
+            }
+        }
+    }
+}
